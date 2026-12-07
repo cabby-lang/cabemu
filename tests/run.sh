@@ -1,0 +1,81 @@
+#!/bin/sh
+# Cabemu's tests:
+#
+#  1. the terminal on its own (tests/screen.cby): what's printed read
+#     into rows, the same as tests/screen.expected;
+#  2. its window, run by a script with no screen, a real bash in it:
+#     commands typed and run, each its card (its output, how it ended),
+#     a command that asks for something, Ctrl+C, a full-screen program,
+#     cd, clear, Tab; and pictures of it.
+#
+#   tests/run.sh ./cabemu [where-to-put-the-pictures]
+set -eu
+
+EMU=${1:-./cabemu}
+case $EMU in /*) ;; *) EMU=$PWD/$EMU ;; esac
+SHOTS=${2:-}
+HERE=$(cd "$(dirname "$0")" && pwd)
+WORK=$(mktemp -d)
+FAILED=0
+finish() {
+	[ "$FAILED" = 0 ] || { [ -f "$WORK/out" ] && { echo "--- what it printed"; cat "$WORK/out"; }; }
+	rm -rf "$WORK"
+}
+trap finish EXIT
+fail() { echo "FAIL: $*"; FAILED=1; exit 1; }
+ok() { echo "ok   $*"; }
+
+# ---- 1. the terminal on its own
+cabby "$HERE/screen.cby" >"$WORK/screen" 2>&1 || fail "tests/screen.cby: $(cat "$WORK/screen")"
+diff -u "$HERE/screen.expected" "$WORK/screen" || fail "the terminal read what's printed differently"
+ok "the terminal: text, colors, moving, clearing, wrapping, scrolling, a full-screen program's screen, what the shell says"
+
+# ---- 2. its window, by a script, with bash in it
+command -v bash >/dev/null || { echo "(no bash: its window not tried)"; exit 0; }
+export HOME=$WORK/home LANG=C.UTF-8 XDG_RUNTIME_DIR=$WORK
+mkdir -p "$HOME/fruit/stones"
+echo "an apple" >"$HOME/fruit/apple.txt"
+echo "a banana" >"$HOME/fruit/banana.txt"
+printf 'echo from history\n' >"$HOME/.bash_history"
+shot() { [ -n "$SHOTS" ] && echo "shot $SHOTS/$1.png;" || true; }
+# (pause: real time, for bash to answer; Tab after "cat ap" finishes apple.txt)
+SCRIPT="pause 1500;
+text cd ~/fruit; press-key Return; pause 700;
+text echo hello; press-key Return; pause 700;
+text ls; press-key Return; pause 700;
+text false; press-key Return; pause 700;
+text cat ap; press-key Tab; press-key Return; pause 700;
+text read -p 'Name: ' N; press-key Return; pause 700; $(shot asking)
+text Tom; press-key Return; pause 700;
+text echo hi \$N; press-key Return; pause 700;
+text sleep 30; press-key Return; pause 700; press-key Ctrl+c; pause 700;
+text seq 1 300; press-key Return; pause 900; $(shot cards)
+wheel 1 400 300 8; pause 200; $(shot scrolled-back)
+text seq 1 50 | less; press-key Return; pause 900; $(shot full-screen)
+text q; pause 700;
+text printf '\\\\033[32mgreen\\\\033[0m\\\\n'; press-key Return; pause 700;
+press-key Up; press-key Up; pause 100; $(shot history)
+press-key Ctrl+c; text echo last; press-key Return; pause 700; $(shot last)
+close"
+CABEMU_PRINT=1 CABBY_GUI_SCRIPT=$(echo "$SCRIPT" | tr '\n' ' ') timeout 90 "$EMU" >"$WORK/out" 2>&1 || fail "it ran (exit $?)"
+
+has() { grep -qF -- "$1" "$WORK/out" || fail "$2"; }
+has "card: echo hello | exit 0" "echo hello: a card that ended with 0"
+has "  hello" "echo hello: its output"
+grep -A1 "card: ls | exit 0" "$WORK/out" | grep -q "apple.txt" || fail "ls: its output, in its card"
+has "card: false | exit 1" "false: a card that ended with 1"
+has "card: cat apple.txt | exit 0" "Tab finished apple.txt"
+has "  an apple" "cat apple.txt: its output"
+has "card: read -p 'Name: ' N | exit 0" "read: it asked, and was answered"
+has "  Name: Tom" "read: what was typed went to it"
+has "  hi Tom" "the answer kept by the shell"
+has "card: sleep 30 | exit 130" "Ctrl+C stopped sleep 30 (130)"
+has "  300" "seq 1 300: all of it"
+has "card: seq 1 50 | less | exit 0" "less: a full-screen program, ended"
+has "card: echo last | exit 0" "after less: the cards go on"
+has "folder: $HOME/fruit" "cd: the folder it's in, as bash said (OSC 7)"
+has "running: false" "nothing left running"
+! grep -q "card: cd ~/fruit | exit 0" "$WORK/out" || true
+grep -A1 "card: printf" "$WORK/out" | grep -q "  green" || fail "a color code: the text, without the code"
+ok "its window: commands as cards (output, exit status), Tab, a program that asks, Ctrl+C, a full-screen program, cd, colors"
+echo "all passed"

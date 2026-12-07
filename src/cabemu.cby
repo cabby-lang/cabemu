@@ -1,0 +1,1122 @@
+// cabemu.cby -- Cabemu: a terminal for Cabpatch, in Cabby, in cabbar's
+// look. A shell (bash) runs in it, as in any terminal; but what's typed
+// goes in a line of its own at the bottom, and each command, with what it
+// printed, is a card above it: how it ended, how long it took, and its
+// output to copy or fold away.
+//
+// While a command runs the line waits, and what's typed goes to the
+// command (a password, a yes or no, Ctrl+C to stop it). A full-screen
+// program (vim, htop, less) has the whole window, until it ends.
+//
+// How it knows where a command starts and ends: the shell says, with
+// OSC 133 (as kitty and WezTerm have it), from settings Cabemu gives bash
+// after your own ~/.bashrc: a prompt that shows nothing but those marks,
+// the folder it's in (OSC 7), and the git branch.
+//
+//     cabemu                 a terminal, in the folder it's started in
+//     cabemu -e COMMAND      ... running COMMAND, then the shell
+
+use gui
+use processes
+use files
+use directories
+use shell
+use os
+use time
+use local look
+use local screen
+
+const double GAP = 8.0
+const double TITLE_HIGH = 44.0
+const double INPUT_HIGH = 92.0
+const double HEADER_HIGH = 36.0
+const double TEXT_LEFT = 30.0     // a card's rows: where they start, across
+const double BAR_WIDE = 18.0      // the scrollbar, a map of the session
+const str FONT = "Mono 13"
+const str FONT_BOLD = "Mono Bold 13"
+const str INPUT_FONT = "Mono 14"
+
+// one command, and where its output is (rows by their number for good)
+struct block {
+	str Command
+	long From                     // its first row (-1: not started yet)
+	long To                       // past its last (-1: still running)
+	int Exit
+	long Started                  // when, in milliseconds
+	long Took
+	bool Folded
+}
+
+// a place on the window that does something when clicked
+struct spot {
+	double X
+	double Y
+	double W
+	double H
+	str What                      // "copy 3", "fold 3", "end", "stop"
+}
+
+long now_ms {
+	return (long)time.now / 1000000
+}
+
+// how long, as people say it: "0.4 s", "12 s", "1 m 12 s"
+str how_long long Ms {
+	if Ms < 10000 {
+		return ((double)Ms / 1000.0).text(1) + " s"
+	}
+	long S = Ms / 1000
+	if S < 60 {
+		return S.text + " s"
+	}
+	return (S / 60).text + " m " + (S % 60).text + " s"
+}
+
+// ---- colors: Catppuccin Mocha's, as the terminal's 16, then xterm's 256
+
+str hex2 int V {
+	str Digits = "0123456789abcdef"
+	str Out
+	Out += Digits[(V / 16) & 15]
+	Out += Digits[V & 15]
+	return Out
+}
+
+str rgb int R, int G, int B {
+	return "#" + hex2(R) + hex2(G) + hex2(B)
+}
+
+str palette int N {
+	list str Sixteen = {"#45475a", "#f38ba8", "#a6e3a1", "#f9e2af", "#89b4fa", "#f5c2e7", "#94e2d5", "#bac2de", "#585b70", "#f38ba8", "#a6e3a1", "#f9e2af", "#89b4fa", "#f5c2e7", "#94e2d5", "#a6adc8"}
+	if N < 16 {
+		return Sixteen[N].copy
+	}
+	if N < 232 {
+		int I = N - 16
+		list int Steps = {0, 95, 135, 175, 215, 255}
+		return rgb Steps[I / 36], Steps[(I / 6) % 6], Steps[I % 6]
+	}
+	int Gray = 8 + (N - 232) * 10
+	return rgb Gray, Gray, Gray
+}
+
+// a cell's color as drawn ("" for the background: none)
+str color_of int Color, bool Fore {
+	if Color < 0 {
+		return Fore ? TEXT.copy : ""
+	}
+	if Color >= 16777216 {
+		int V = Color - 16777216
+		return rgb((V / 65536) & 255, (V / 256) & 255, V & 255)
+	}
+	return palette Color & 255
+}
+
+// what a key sends to a program in a terminal ("": nothing)
+str key_bytes const str &Key, bool AppCursor {
+	if Key == "enter" || Key == "shift+enter" {
+		return "\r"
+	} else if Key == "backspace" {
+		return "\x7f"
+	} else if Key == "tab" {
+		return "\t"
+	} else if Key == "shift+tab" {
+		return "\x1b[Z"
+	} else if Key == "escape" {
+		return "\x1b"
+	} else if Key == "up" || Key == "down" || Key == "right" || Key == "left" {
+		str Letter = Key == "up" ? "A" : (Key == "down" ? "B" : (Key == "right" ? "C" : "D"))
+		return (AppCursor ? "\x1bO" : "\x1b[") + Letter
+	} else if Key == "home" {
+		return AppCursor ? "\x1bOH" : "\x1b[H"
+	} else if Key == "end" {
+		return AppCursor ? "\x1bOF" : "\x1b[F"
+	} else if Key == "page_up" {
+		return "\x1b[5~"
+	} else if Key == "page_down" {
+		return "\x1b[6~"
+	} else if Key == "delete" {
+		return "\x1b[3~"
+	} else if Key == "insert" {
+		return "\x1b[2~"
+	} else if Key.starts_with("f") && Key.length >= 2 && Key[1 to].is_int {
+		int F = Key[1 to].to_int
+		list str Codes = {"\x1bOP", "\x1bOQ", "\x1bOR", "\x1bOS", "\x1b[15~", "\x1b[17~", "\x1b[18~", "\x1b[19~", "\x1b[20~", "\x1b[21~", "\x1b[23~", "\x1b[24~"}
+		return F >= 1 && F <= 12 ? Codes[F - 1].copy : ""
+	} else if Key.starts_with("ctrl+") && Key.length == 6 {
+		// Ctrl+A is 1 ... Ctrl+Z 26; Ctrl+[ escape, Ctrl+\ 28
+		char Ch = Key[5]
+		int B = (int)Ch
+		if B >= 65 && B <= 90 {
+			B += 32
+		}
+		str Out
+		if B >= 97 && B <= 122 {
+			Out += (char)(B - 96)
+		} else if Ch == '[' {
+			Out += (char)27
+		} else if Ch == '\\' {
+			Out += (char)28
+		} else if Ch == ']' {
+			Out += (char)29
+		}
+		return Out
+	} else if Key.starts_with("alt+") && Key.length == 5 {
+		return "\x1b" + Key[4 to]
+	}
+	return ""
+}
+
+// what's given bash after your ~/.bashrc: the marks Cabemu reads, and a
+// prompt that shows nothing else (Cabemu's own line is the prompt)
+const str BASHRC = "[ -f ~/.bashrc ] && . ~/.bashrc\n__cabemu_prompt() {\n\tlocal s=$?\n\tprintf '\\033]133;D;%s\\007' \"$s\"\n\tprintf '\\033]7;file://%s%s\\007' \"${HOSTNAME:-localhost}\" \"$PWD\"\n\tprintf '\\033]6973;branch=%s\\007' \"$(git branch --show-current 2>/dev/null)\"\n}\nPROMPT_COMMAND=__cabemu_prompt\nPS1='\\[\\033]133;A\\007\\]\\[\\033]133;B\\007\\]'\nPS0='\\033]133;C\\007'\nPS2=''\nbind 'set enable-bracketed-paste off' 2>/dev/null\nexport TERM_PROGRAM=cabemu\n"
+
+object cabemu : gui.window {
+	gui.canvas C
+	screen S
+	process Shell
+	str First                     // a command to run first (-e), or ""
+	list block Blocks
+	bool Running                  // a command running: what's typed goes to it
+	str Input
+	long Cursor                   // where in Input (a byte)
+	list str History
+	int Looking                   // which of History is shown (-1: what's being typed)
+	str Typing                    // what was being typed, while looking back
+	str Hint                      // what Tab found, shown above the line
+	str Cwd
+	str Branch
+	str RcFile
+	double Scroll                 // how far back, from the end, in pixels
+	double CellW
+	double LineH
+	int Cols
+	int Rows
+	list spot Spots
+	bool Ended
+
+	void build {
+		set_title "Cabemu"
+		set_size 900, 620
+		set_background "transparent"
+		C = add_canvas 0, 0
+		C.on_draw draw
+		C.on_click clicked
+		C.on_wheel wheeled
+		on_text typed
+		on_key keyed
+		every time.milliseconds(500), tick
+		Cwd = directories.current
+		Looking = -1
+		read_history
+		start_shell
+	}
+
+	// ---- the shell
+
+	void start_shell {
+		Cols = 80
+		Rows = 24
+		S.start Cols, Rows
+		str Dir = shell.has("XDG_RUNTIME_DIR") ? shell.get("XDG_RUNTIME_DIR") : "/tmp"
+		RcFile = Dir + "/cabemu-" + os.pid.text + ".bashrc"
+		files.write RcFile, BASHRC
+		// (the first card: what the shell prints as it starts, if anything)
+		block Start
+		Start.Command = ""
+		Start.From = 0
+		Start.To = -1
+		Start.Started = now_ms
+		Blocks.add Start
+		Running = true
+		Shell.in_terminal Cols, Rows
+		Shell.on_output got
+		Shell.on_end ended
+		list str Have = {"sh", "-c", "command -v bash >/dev/null"}
+		if shell.program_status(Have) == 0 {
+			Shell.start "exec bash --rcfile '" + RcFile + "' -i"
+		} else {
+			// (no bash: a plain shell, with no cards; what's typed goes to it)
+			Shell.start "exec sh -i"
+		}
+		if First.length > 0 {
+			str Command = First.copy
+			run_command Command
+		}
+	}
+
+	void got {
+		str Data = Shell.output
+		S.feed Data
+		while S.Answers.length > 0 {
+			str Answer = S.Answers[0].copy
+			S.Answers.remove_at 0
+			Shell.write Answer
+		}
+		heard
+		C.redraw
+	}
+
+	// what the shell said of itself, as it printed
+	void heard {
+		list str Said = S.Events.copy
+		S.Events.clear
+		for E in Said {
+			list str Parts = E.split " "
+			if Parts[0] == "mark" && Parts.length >= 4 {
+				mark Parts
+			} else if Parts[0] == "cwd" {
+				Cwd = E[4 to]
+			} else if Parts[0] == "branch" {
+				Branch = Parts.length > 1 ? Parts[1].copy : ""
+			} else if Parts[0] == "cleared" && Parts.length >= 2 {
+				// `clear`: the cards before this one go, and it starts again at the top
+				long Top = Parts[1].to_long
+				if Running && Blocks.length > 0 {
+					block Last = Blocks.take_last
+					Last.From = Top
+					Blocks.clear
+					Blocks.add Last
+				} else {
+					Blocks.clear
+				}
+				Scroll = 0.0
+			}
+		}
+	}
+
+	// "mark C 120 0": a command's output starts on row 120; "mark D 1 140 3":
+	// it's ended, with 1, the cursor on row 140, 3 across
+	void mark const list str &Parts {
+		str Which = Parts[1].copy
+		if Blocks.length == 0 || !Running {
+			return
+		}
+		int Last = (int)Blocks.length - 1
+		if Which == "C" && Parts.length >= 4 {
+			long Row = Parts[2].to_long
+			Blocks[Last].From = Parts[3].to_int == 0 ? Row : Row + 1
+		} else if Which == "D" && Parts.length >= 5 {
+			long Row = Parts[3].to_long
+			long To = Parts[4].to_int == 0 ? Row : Row + 1
+			if Blocks[Last].From < 0 {
+				Blocks[Last].From = To
+			}
+			Blocks[Last].To = To
+			Blocks[Last].Exit = Parts[2].is_int ? Parts[2].to_int : 0
+			Blocks[Last].Took = now_ms - Blocks[Last].Started
+			Running = false
+			if files.exists RcFile {
+				files.delete RcFile   // (bash has read it)
+			}
+		}
+	}
+
+	void ended {
+		Ended = true
+		if files.exists RcFile {
+			files.delete RcFile
+		}
+		close
+	}
+
+	// a command run: its card, and the shell given it
+	void run_command const str &Command {
+		block B
+		B.Command = Command.trim
+		B.From = -1
+		B.To = -1
+		B.Started = now_ms
+		Blocks.add B
+		Running = true
+		str Kept = Command.trim
+		if History.length == 0 || History[History.length - 1] != Kept {
+			History.add Kept
+		}
+		Looking = -1
+		Hint = ""
+		Scroll = 0.0
+		Shell.write Command.replace("\n", "\r") + "\r"
+	}
+
+	void read_history {
+		str File = directories.home + "/.bash_history"
+		if !files.exists(File) {
+			return
+		}
+		list str Lines = files.lines File
+		long From = Lines.length > 1000 ? Lines.length - 1000 : 0
+		for i in From to Lines.length - 1 {
+			if Lines[i].length > 0 && !Lines[i].starts_with("#") {
+				History.add Lines[i].copy
+			}
+		}
+	}
+
+	// ---- typing
+
+	void typed {
+		str Text = typed_text
+		if Running {
+			Shell.write Text
+			return
+		}
+		insert Text
+		C.redraw
+	}
+
+	void insert const str &Text {
+		str Before = Cursor > 0 ? Input[0 to Cursor - 1] : ""
+		str After = Cursor < Input.length ? Input[Cursor to] : ""
+		Input = Before + Text + After
+		Cursor += Text.length
+		Hint = ""
+	}
+
+	void keyed {
+		str K = key
+		// the window's own keys, whatever's running
+		if K == "ctrl+C" {
+			copy_last
+			return
+		} else if K == "ctrl+V" || K == "shift+insert" {
+			paste
+			return
+		} else if K == "shift+page_up" || K == "shift+page_down" {
+			double Page = (double)C.height * 0.8
+			Scroll += K == "shift+page_up" ? Page : -Page
+			fit_scroll
+			C.redraw
+			return
+		} else if K == "shift+end" || K == "shift+home" {
+			Scroll = K == "shift+end" ? 0.0 : 1.0e12
+			fit_scroll
+			C.redraw
+			return
+		}
+		if Running {
+			str Bytes = key_bytes K, S.AppCursor
+			if Bytes.length > 0 {
+				Shell.write Bytes
+			}
+			return
+		}
+		edit K
+		C.redraw
+	}
+
+	// the line being typed: moving in it, and changing it
+	void edit const str &K {
+		if K == "enter" {
+			if Input.trim.length > 0 {
+				str Command = Input.copy
+				Input = ""
+				Cursor = 0
+				run_command Command
+			}
+		} else if K == "shift+enter" {
+			insert "\n"
+		} else if K == "backspace" {
+			if Cursor > 0 {
+				long From = Cursor - 1
+				while From > 0 && look.inside_a_letter(Input, From) {
+					From--
+				}
+				str Before = From > 0 ? Input[0 to From - 1] : ""
+				Input = Before + (Cursor < Input.length ? Input[Cursor to] : "")
+				Cursor = From
+			}
+		} else if K == "delete" || K == "ctrl+d" {
+			if K == "ctrl+d" && Input.length == 0 {
+				Shell.write "exit\r"
+				return
+			}
+			if Cursor < Input.length {
+				long To = Cursor + 1
+				while To < Input.length && look.inside_a_letter(Input, To) {
+					To++
+				}
+				str Before = Cursor > 0 ? Input[0 to Cursor - 1] : ""
+				Input = Before + (To < Input.length ? Input[To to] : "")
+			}
+		} else if K == "left" {
+			if Cursor > 0 {
+				Cursor--
+				while Cursor > 0 && look.inside_a_letter(Input, Cursor) {
+					Cursor--
+				}
+			}
+		} else if K == "right" {
+			if Cursor < Input.length {
+				Cursor++
+				while Cursor < Input.length && look.inside_a_letter(Input, Cursor) {
+					Cursor++
+				}
+			}
+		} else if K == "home" || K == "ctrl+a" {
+			Cursor = 0
+		} else if K == "end" || K == "ctrl+e" {
+			Cursor = Input.length
+		} else if K == "ctrl+u" {
+			Input = Cursor < Input.length ? Input[Cursor to] : ""
+			Cursor = 0
+		} else if K == "ctrl+k" {
+			Input = Cursor > 0 ? Input[0 to Cursor - 1] : ""
+		} else if K == "ctrl+w" {
+			long From = Cursor
+			while From > 0 && Input[From - 1] == ' ' {
+				From--
+			}
+			while From > 0 && Input[From - 1] != ' ' {
+				From--
+			}
+			str Before = From > 0 ? Input[0 to From - 1] : ""
+			Input = Before + (Cursor < Input.length ? Input[Cursor to] : "")
+			Cursor = From
+		} else if K == "ctrl+c" {
+			Input = ""
+			Cursor = 0
+			Hint = ""
+		} else if K == "ctrl+l" {
+			Blocks.clear
+			Scroll = 0.0
+		} else if K == "up" || K == "down" {
+			look_back K == "up"
+		} else if K == "tab" {
+			complete
+		}
+	}
+
+	// Up and Down: what was run before
+	void look_back bool Older {
+		if History.length == 0 {
+			return
+		}
+		if Looking < 0 {
+			if !Older {
+				return
+			}
+			Typing = Input.copy
+			Looking = (int)History.length - 1
+		} else if Older {
+			Looking = Looking > 0 ? Looking - 1 : 0
+		} else {
+			Looking++
+			if Looking >= (int)History.length {
+				Looking = -1
+				Input = Typing.copy
+				Cursor = Input.length
+				return
+			}
+		}
+		Input = History[Looking].copy
+		Cursor = Input.length
+	}
+
+	// Tab: the word before the cursor finished, from the folder's names
+	void complete {
+		str Before = Cursor > 0 ? Input[0 to Cursor - 1] : ""
+		long Start = Before.length
+		while Start > 0 && Before[Start - 1] != ' ' {
+			Start--
+		}
+		str Word = Start < Before.length ? Before[Start to] : ""
+		long Slash = -1
+		for i in Word.length {
+			if Word[i] == '/' {
+				Slash = (long)i
+			}
+		}
+		str Part = Slash >= 0 ? Word[0 to Slash] : ""
+		str Prefix = Slash >= 0 ? (Slash + 1 < Word.length ? Word[Slash + 1 to] : "") : Word.copy
+		str Folder = Part.copy
+		if Folder.starts_with "~/" {
+			Folder = directories.home + Folder[1 to]
+		} else if !Folder.starts_with("/") {
+			Folder = Cwd + "/" + Folder
+		}
+		if !directories.exists(Folder) {
+			return
+		}
+		list str Found
+		for Name in directories.list Folder {
+			if Name.starts_with(Prefix) && (Prefix.starts_with(".") || !Name.starts_with(".")) {
+				Found.add Name.copy
+			}
+		}
+		if Found.length == 0 {
+			Hint = "nothing here starts with " + (Prefix.length > 0 ? Prefix : "that")
+			return
+		}
+		str Common = Found[0].copy
+		for Name in Found {
+			long n = 0
+			while n < Common.length && n < Name.length && Common[n] == Name[n] {
+				n++
+			}
+			Common = n > 0 ? Common[0 to n - 1] : ""
+		}
+		str Add = Common.length > Prefix.length ? Common[Prefix.length to] : ""
+		if Found.length == 1 {
+			bool Dir = directories.exists Folder + "/" + Found[0]
+			Add += Dir ? "/" : " "
+			Hint = ""
+		} else {
+			list str Shown = Found.length > 8 ? Found[0 to 7] : Found.copy
+			Hint = Shown.join("  ") + (Found.length > 8 ? "  (and " + (Found.length - 8).text + " more)" : "")
+		}
+		if Add.length > 0 {
+			insert Add
+			if Found.length > 1 {
+				Hint = Found.length > 8 ? Found[0 to 7].join("  ") + "  …" : Found.join("  ")
+			}
+		}
+	}
+
+	void paste {
+		str Text = gui.clipboard
+		if Text.length == 0 {
+			return
+		}
+		if Running {
+			Shell.write S.Bracketed ? "\x1b[200~" + Text + "\x1b[201~" : Text
+			return
+		}
+		insert Text
+		C.redraw
+	}
+
+	// a card's output, as text
+	str output_of int I {
+		str Out
+		long From = Blocks[I].From
+		long To = rows_end I
+		for r in From to To - 1 {
+			long At = S.index_of_number((long)r)
+			if At >= 0 {
+				Out += S.text_of(At) + "\n"
+			}
+		}
+		return Out
+	}
+
+	void copy_last {
+		for k in Blocks.length {
+			int I = (int)Blocks.length - 1 - (int)k
+			if Blocks[I].To >= 0 && Blocks[I].Command.length > 0 {
+				str Text = output_of I
+				gui.set_clipboard Text
+				return
+			}
+		}
+	}
+
+	// ---- the mouse
+
+	void wheeled {
+		Scroll += C.wheel_steps * LineH * 3.0
+		fit_scroll
+		C.redraw
+	}
+
+	void clicked {
+		double X = (double)C.mouse_x
+		double Y = (double)C.mouse_y
+		str Hit = ""
+		for P in Spots {
+			if X >= P.X && X < P.X + P.W && Y >= P.Y && Y < P.Y + P.H {
+				Hit = P.What.copy
+			}
+		}
+		if Hit.length > 0 {
+			act Hit
+		}
+	}
+
+	void act const str &What {
+		list str Parts = What.split " "
+		if Parts[0] == "copy" {
+			str Text = output_of Parts[1].to_int
+			gui.set_clipboard Text
+		} else if Parts[0] == "fold" {
+			int I = Parts[1].to_int
+			Blocks[I].Folded = !Blocks[I].Folded
+		} else if Parts[0] == "end" {
+			Scroll = 0.0
+		} else if Parts[0] == "stop" {
+			Shell.write "\x03"
+		}
+		C.redraw
+	}
+
+	void tick {
+		if Running {
+			C.redraw
+		}
+	}
+
+	// ---- sizes
+
+	// a card's rows: past its last (the cursor's row, while it runs),
+	// blank rows at its end left out
+	long rows_end int I {
+		block B = Blocks[I].copy
+		if B.From < 0 {
+			return B.From
+		}
+		long End = B.To
+		if End < 0 {
+			End = S.cursor_number + (S.X > 0 ? 1 : 0)
+			if End <= B.From {
+				End = B.From
+			}
+		}
+		while End > B.From {
+			long At = S.index_of_number End - 1
+			if At >= 0 && S.text_of(At).length > 0 {
+				break
+			}
+			End--
+		}
+		// (the cursor's row, running, even if blank: where what's typed goes)
+		if B.To < 0 && I == (int)Blocks.length - 1 && S.cursor_number >= B.From {
+			long Cur = S.cursor_number + 1
+			if S.X > 0 && Cur > End {
+				End = Cur
+			}
+		}
+		return End
+	}
+
+	double height_of int I {
+		long From = Blocks[I].From
+		if Blocks[I].Command.length == 0 && (From < 0 || rows_end(I) <= From) {
+			return 0.0   // (the shell's start, with nothing printed: no card)
+		}
+		double H = HEADER_HIGH
+		if !Blocks[I].Folded && From >= 0 && rows_end(I) > From {
+			H += (double)(rows_end(I) - From) * LineH + 14.0
+		}
+		return H
+	}
+
+	double content_height {
+		double All = 0.0
+		for i in Blocks.length {
+			double H = height_of((int)i)
+			if H > 0.0 {
+				All += H + GAP
+			}
+		}
+		return All
+	}
+
+	double output_top {
+		return TITLE_HIGH + GAP
+	}
+
+	double output_bottom {
+		return S.Alt ? (double)C.height : (double)C.height - INPUT_HIGH - GAP
+	}
+
+	void fit_scroll {
+		double Most = content_height - (output_bottom - output_top)
+		if Most < 0.0 {
+			Most = 0.0
+		}
+		Scroll = Scroll > Most ? Most : (Scroll < 0.0 ? 0.0 : Scroll)
+	}
+
+	// the terminal's size from the window's (and the program told, if it's new)
+	void fit_terminal {
+		double Wide = (double)C.width - BAR_WIDE - 6.0 - TEXT_LEFT - 14.0
+		double High = (double)C.height - output_top - 24.0
+		int NewCols = (int)(Wide / CellW)
+		int NewRows = (int)(High / LineH)
+		NewCols = NewCols < 20 ? 20 : NewCols
+		NewRows = NewRows < 5 ? 5 : NewRows
+		if NewCols != Cols || NewRows != Rows {
+			Cols = NewCols
+			Rows = NewRows
+			S.resize Cols, Rows
+			Shell.resize Cols, Rows
+		}
+	}
+
+	// ---- drawing
+
+	void draw {
+		C.fill_with "transparent"
+		C.set_font FONT
+		CellW = C.text_width("0000000000") / 10.0
+		LineH = 20.0
+		fit_terminal
+		fit_scroll
+		Spots.clear
+		double W = (double)C.width
+		if S.Alt {
+			draw_full W
+		} else {
+			draw_cards W
+			draw_input W
+		}
+		draw_title W
+	}
+
+	void draw_title double W {
+		look.card_at C, 0.0, 0.0, W, TITLE_HIGH
+		look.icon C, "terminal", 14.0, 13.0, 18.0, ACCENT
+		C.set_font "Sans Bold 13"
+		C.set_color TEXT
+		C.write 42.0, 13.0, "Cabemu"
+		C.set_font "Sans 12"
+		C.set_color SUBTEXT
+		str Where = Cwd.starts_with(directories.home) ? "~" + Cwd[directories.home.length to] : Cwd.copy
+		if S.Alt && S.Title.length > 0 {
+			Where = S.Title.copy
+		}
+		C.write 104.0, 14.0, look.fitted(C, Where, W - 260.0)
+		int Count = 0
+		for B in Blocks {
+			if B.Command.length > 0 {
+				Count++
+			}
+		}
+		str Said = Count == 1 ? "1 command" : Count.text + " commands"
+		C.write W - 16.0 - C.text_width(Said), 14.0, Said
+	}
+
+	// a full-screen program's screen: all of the window below the title
+	void draw_full double W {
+		double Top = output_top
+		double High = (double)C.height - Top
+		look.card_edged C, 0.0, Top, W, High, ACCENT
+		double X = 12.0
+		double Y = Top + 10.0
+		C.clip 1.0, Top + 1.0, W - 2.0, High - 2.0
+		for r in S.Rows {
+			long At = S.index_of((int)r)
+			draw_row At, X, Y + (double)r * LineH, (int)r == S.Y && S.CursorShown
+		}
+		C.unclip
+	}
+
+	// the cards, the newest at the bottom, scrolled back by Scroll
+	void draw_cards double W {
+		double Top = output_top
+		double Bottom = output_bottom
+		double CardW = W - BAR_WIDE - 6.0
+		double Total = content_height
+		C.clip 0.0, Top, W, Bottom - Top
+		double At = Bottom + Scroll
+		list double Marks          // where each card starts, for the scrollbar
+		list bool Failed
+		int Sticky = -1           // the card whose header's off the top: drawn there
+		double StickyBottom = 0.0
+		for k in Blocks.length {
+			int I = (int)Blocks.length - 1 - (int)k
+			double H = height_of I
+			if H <= 0.0 {
+				continue
+			}
+			double CardTop = At - H
+			Marks.add Total - (Bottom + Scroll - CardTop)
+			Failed.add Blocks[I].To >= 0 && Blocks[I].Exit != 0
+			if CardTop < Bottom && At > Top {
+				draw_card I, 0.0, CardTop, CardW, H
+				if CardTop < Top && At > Top + HEADER_HIGH {
+					Sticky = I
+					StickyBottom = At
+				}
+			}
+			At = CardTop - GAP
+		}
+		if Sticky >= 0 {
+			double HeaderY = StickyBottom - HEADER_HIGH < Top ? StickyBottom - HEADER_HIGH : Top
+			draw_header Sticky, 0.0, HeaderY, CardW
+			C.set_color BORDER
+			C.fill_rectangle 12.0, HeaderY + HEADER_HIGH - 1.0, CardW - 24.0, 1.0
+		}
+		C.unclip
+		// the scrollbar: a mark for each card (red where one failed), and where you are
+		double Visible = Bottom - Top
+		if Total > Visible {
+			double BarX = W - BAR_WIDE
+			C.set_color FIELD
+			C.fill_round_rectangle BarX, Top, BAR_WIDE, Visible, BAR_WIDE / 2.0
+			for m in Marks.length {
+				double Y = Top + 6.0 + (Visible - 12.0) * Marks[m] / Total
+				C.set_color Failed[m] ? DANGER.copy : TRACK
+				C.fill_rectangle BarX + 4.0, Y, BAR_WIDE - 8.0, 2.0
+			}
+			double From = (Total - Scroll - Visible) / Total
+			double To = (Total - Scroll) / Total
+			C.set_color "#89b4fa59"
+			C.fill_round_rectangle BarX + 2.0, Top + Visible * From, BAR_WIDE - 4.0, Visible * (To - From), 7.0
+			C.set_color ACCENT
+			C.round_rectangle BarX + 2.5, Top + Visible * From + 0.5, BAR_WIDE - 5.0, Visible * (To - From) - 1.0, 7.0
+		}
+		// scrolled back: the way to the end
+		if Scroll > 1.0 {
+			C.set_font "Sans Bold 12"
+			str Words = "To the end"
+			double PillW = C.text_width(Words) + 28.0
+			double PillX = CardW - PillW - 16.0
+			double PillY = Bottom - 48.0
+			C.set_color ACCENT
+			C.fill_round_rectangle PillX, PillY, PillW, 32.0, 16.0
+			C.set_color ON_ACCENT
+			C.write PillX + 14.0, PillY + 8.0, Words
+			spot P
+			P.X = PillX
+			P.Y = PillY
+			P.W = PillW
+			P.H = 32.0
+			P.What = "end"
+			Spots.add P
+		}
+	}
+
+	void draw_card int I, double X, double Y, double W, double H {
+		block B = Blocks[I].copy
+		bool Live = B.To < 0
+		bool Bad = !Live && B.Exit != 0
+		str Edge = Live ? ACCENT.copy : (Bad ? "#f38ba873" : BORDER.copy)
+		look.card_edged C, X, Y, W, H, Edge
+		draw_header I, X, Y, W
+		if B.Folded || B.From < 0 {
+			return
+		}
+		// its rows
+		long End = rows_end I
+		double RowY = Y + HEADER_HIGH + 6.0
+		double Top = output_top
+		double Bottom = output_bottom
+		C.clip X + 1.0, Y + HEADER_HIGH, W - 2.0, H - HEADER_HIGH - 1.0
+		for r in B.From to End - 1 {
+			double RowTop = RowY + (double)((long)r - B.From) * LineH
+			if RowTop + LineH < Top || RowTop > Bottom {
+				continue
+			}
+			long At = S.index_of_number((long)r)
+			if At < 0 {
+				continue
+			}
+			bool CursorHere = Live && (long)r == S.cursor_number && S.CursorShown
+			draw_row At, X + TEXT_LEFT, RowTop, CursorHere
+		}
+		C.unclip
+	}
+
+	// a card's header: the command, and how it ended (and Copy and Fold);
+	// drawn at the top of the output too, for the card being read there
+	void draw_header int I, double X, double Y, double W {
+		block B = Blocks[I].copy
+		bool Live = B.To < 0
+		bool Bad = !Live && B.Exit != 0
+		C.set_color CARD
+		C.fill_round_rectangle X + 1.0, Y + 1.0, W - 2.0, HEADER_HIGH - 1.0, CARD_RADIUS
+		C.set_color Live ? "#89b4fa14" : "#24273a"
+		C.fill_round_rectangle X + 1.0, Y + 1.0, W - 2.0, HEADER_HIGH - 1.0, CARD_RADIUS
+		str Chip = Live ? "running · " + how_long(now_ms - B.Started) : (Bad ? "exit " + B.Exit.text + " · " + how_long(B.Took) : "✓ " + how_long(B.Took))
+		str ChipFill = Live ? "#f9e2af29" : (Bad ? "#f38ba829" : "#a6e3a124")
+		str ChipInk = Live ? WARM.copy : (Bad ? DANGER.copy : GOOD.copy)
+		C.set_font "Sans Bold 11"
+		double ChipW = C.text_width(Chip) + 16.0
+		double ChipX = X + W - 12.0 - ChipW
+		C.set_color ChipFill
+		C.fill_round_rectangle ChipX, Y + 7.0, ChipW, 22.0, 6.0
+		C.set_color ChipInk
+		C.write ChipX + 8.0, Y + 11.0, Chip
+		double Right = ChipX - 8.0
+		if !Live && B.Command.length > 0 {
+			// Copy and Fold
+			C.set_font "Sans 11"
+			list str Buttons = {"Fold", "Copy"}
+			for Word in Buttons {
+				str Label = Word == "Fold" && B.Folded ? "Unfold" : Word.copy
+				double ButtonW = C.text_width(Label) + 16.0
+				Right -= ButtonW
+				C.set_color BORDER
+				C.fill_round_rectangle Right, Y + 6.0, ButtonW, 24.0, 6.0
+				C.set_color TEXT
+				C.write Right + 8.0, Y + 11.0, Label
+				spot P
+				P.X = Right
+				P.Y = Y + 6.0
+				P.W = ButtonW
+				P.H = 24.0
+				P.What = Word.lower + " " + I.text
+				Spots.add P
+				Right -= 6.0
+			}
+		}
+		C.set_font FONT
+		C.set_color FAINT
+		C.write X + 12.0, Y + 9.0, "$"
+		C.set_color TEXT
+		str Command = B.Command.length > 0 ? B.Command.replace("\n", " ⏎ ") : "bash"
+		C.write X + TEXT_LEFT, Y + 9.0, look.fitted(C, Command, Right - X - TEXT_LEFT - 8.0)
+	}
+
+	// a row of cells: their backgrounds, then their text in runs of one look
+	void draw_row long At, double X, double Y, bool CursorHere {
+		long N = S.Lines[At].Chars.length
+		long i = 0
+		while i < N {
+			int Fg = S.Lines[At].Fg[i]
+			int Bg = S.Lines[At].Bg[i]
+			int Flags = S.Lines[At].Flags[i]
+			str Run
+			long Start = i
+			while i < N && S.Lines[At].Fg[i] == Fg && S.Lines[At].Bg[i] == Bg && S.Lines[At].Flags[i] == Flags {
+				Run += S.Lines[At].Chars[i]
+				i++
+			}
+			str Ink = color_of Fg, true
+			str Paper = color_of Bg, false
+			if (Flags & INVERSE) != 0 {
+				str Was = Ink.copy
+				Ink = Paper.length > 0 ? Paper.copy : CARD.copy
+				Paper = Was.copy
+			}
+			if (Flags & BOLD) != 0 && Fg >= 0 && Fg < 8 {
+				Ink = palette Fg + 8   // (bold, as terminals have it: the bright one)
+			}
+			double RunX = X + (double)Start * CellW
+			double RunW = (double)(i - Start) * CellW
+			if Paper.length > 0 {
+				C.set_color Paper
+				C.fill_rectangle RunX, Y, RunW + 0.5, LineH
+			}
+			if Run.trim.length > 0 {
+				C.set_font (Flags & BOLD) != 0 ? FONT_BOLD : FONT
+				C.set_color (Flags & DIM) != 0 ? Ink + "99" : Ink
+				C.write RunX, Y + 2.0, Run
+				if (Flags & UNDERLINE) != 0 {
+					C.fill_rectangle RunX, Y + LineH - 3.0, RunW, 1.0
+				}
+			}
+		}
+		if CursorHere {
+			double CursorX = X + (double)(S.X >= S.Cols ? S.Cols - 1 : S.X) * CellW
+			C.set_color "#cdd6f4b3"
+			C.fill_rectangle CursorX, Y + 1.0, CellW, LineH - 2.0
+		}
+	}
+
+	// the line at the bottom: what's typed, or what's running
+	void draw_input double W {
+		double Y = (double)C.height - INPUT_HIGH
+		look.card_edged C, 0.0, Y, W, INPUT_HIGH, Running ? BORDER.copy : ACCENT.copy
+		// what it's in: the folder, the branch
+		C.set_font "Sans 11"
+		double ChipX = 14.0
+		str Home = directories.home
+		str Where = Cwd.starts_with(Home) ? "~" + Cwd[Home.length to] : Cwd.copy
+		list str Chips = {Where}
+		if Branch.length > 0 {
+			Chips.add Branch.copy
+		}
+		for Chip in Chips {
+			double ChipW2 = C.text_width(Chip) + 16.0
+			C.set_color Running ? CARD.copy : BORDER.copy
+			C.fill_round_rectangle ChipX, Y + 16.0, ChipW2, 20.0, 6.0
+			C.set_color Running ? FAINT.copy : SUBTEXT.copy
+			C.write ChipX + 8.0, Y + 19.0, Chip
+			ChipX += ChipW2 + 6.0
+		}
+		C.set_color SUBTEXT
+		str Help = Hint.length > 0 ? Hint.copy : (Running ? "" : "Enter runs · Shift+Enter a new line · Up for what you ran")
+		C.write W - 14.0 - C.text_width(look.fitted(C, Help, W - ChipX - 40.0)), Y + 19.0, look.fitted(C, Help, W - ChipX - 40.0)
+		double LineY = Y + 50.0
+		if Running {
+			look.icon C, "sun", 14.0, LineY + 1.0, 16.0, WARM
+			C.set_font "Sans 14"
+			C.set_color FAINT
+			int Last = (int)Blocks.length - 1
+			str What = Last >= 0 && Blocks[Last].Command.length > 0 ? Blocks[Last].Command.copy : "bash"
+			str Said = What + " is running: what you type goes to it"
+			C.write 40.0, LineY, look.fitted(C, Said, W - 170.0)
+			// Stop (Ctrl+C)
+			C.set_font "Sans 13"
+			double ButtonW = C.text_width("Stop  Ctrl+C") + 24.0
+			double ButtonX = W - 12.0 - ButtonW
+			C.set_color BORDER
+			C.fill_round_rectangle ButtonX, LineY - 6.0, ButtonW, 30.0, CONTROL_RADIUS
+			C.set_color TEXT
+			C.write ButtonX + 12.0, LineY, "Stop"
+			C.set_font "Mono 11"
+			C.set_color SUBTEXT
+			C.write ButtonX + 12.0 + 40.0, LineY + 2.0, "Ctrl+C"
+			spot P
+			P.X = ButtonX
+			P.Y = LineY - 6.0
+			P.W = ButtonW
+			P.H = 30.0
+			P.What = "stop"
+			Spots.add P
+			return
+		}
+		C.set_font INPUT_FONT
+		C.set_color ACCENT
+		C.write 14.0, LineY, "›"
+		C.set_color TEXT
+		str Shown = Input.replace "\n", " ⏎ "
+		str Before = Cursor > 0 ? Input[0 to Cursor - 1].replace("\n", " ⏎ ") : ""
+		double TextX = 34.0
+		double Room = W - TextX - 20.0
+		// (a long line: its end shown, where the cursor is)
+		double Shift = C.text_width(Before) > Room ? C.text_width(Before) - Room : 0.0
+		C.clip TextX, LineY - 4.0, Room + 4.0, 26.0
+		C.write TextX - Shift, LineY, Shown
+		C.fill_rectangle TextX - Shift + C.text_width(Before), LineY - 1.0, 2.0, 20.0
+		C.unclip
+	}
+
+	// ---- for tests: what each card holds, printed (CABEMU_PRINT)
+
+	void report {
+		for i in Blocks.length {
+			block B = Blocks[i].copy
+			if B.Command.length == 0 && (B.From < 0 || rows_end((int)i) <= B.From) {
+				continue
+			}
+			str How = B.To < 0 ? "running" : "exit " + B.Exit.text
+			println "card:", B.Command.length > 0 ? B.Command : "(start)", "|", How
+			if shell.has("CABEMU_ROWS") && shell.get("CABEMU_ROWS").length > 0 {
+				println "  rows", B.From, "to", B.To, "kept from", S.Dropped, "to", S.Dropped + S.Lines.length
+			}
+			str Out = output_of((int)i)
+			for Line in Out.split "\n" {
+				if Line.length > 0 {
+					println "  " + Line
+				}
+			}
+		}
+		println "folder:", Cwd
+		println "running:", Running
+	}
+}
+
+int main int Argc, str Argv[] {
+	cabemu T
+	for i in 1 to Argc - 1 {
+		if Argv[i] == "-e" && i + 1 < Argc {
+			list str Words
+			for j in i + 1 to Argc - 1 {
+				Words.add Argv[j].copy
+			}
+			T.First = Words.join " "
+			break
+		} else if Argv[i] == "--version" {
+			println "Cabemu 0.1"
+			return 0
+		}
+	}
+	T.run
+	if shell.has "CABEMU_PRINT" {
+		T.report
+	}
+	return 0
+}
