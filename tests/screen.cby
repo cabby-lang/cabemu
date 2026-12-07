@@ -1,0 +1,61 @@
+// tests/screen.cby -- the terminal's reading of what's printed, on its own:
+// each case printed into a small screen, then its rows (and what it heard)
+// shown, to be the same as tests/screen.expected.
+use local ../src/screen
+
+void show const screen &S, const str &Name {
+	println "-- " + Name
+	for r in S.Rows {
+		println "|" + S.text_of(S.index_of((int)r)) + "|"
+	}
+	println "cursor", S.Y, S.X
+}
+
+void events screen &S {
+	for E in S.Events {
+		println "event:", E
+	}
+	S.Events.clear
+	for A in S.Answers {
+		println "answer:", A.replace("\x1b", "ESC")
+	}
+	S.Answers.clear
+}
+
+int main {
+	screen S
+	S.start 10, 4
+	S.feed "hello\r\nworld\x1b[31m!\x1b[0m"
+	show S, "text, a new line, and a color"
+	println "colors of !:", S.Lines[S.index_of(1)].Fg[5], "then", S.Lines[S.index_of(1)].Fg.length
+	S.feed "\x1b[2;3Hxx\x1b[1;1H\x1b[K"
+	show S, "moved to, written over, a line cleared"
+	S.feed "\x1b[4;1H1234567890abc"
+	show S, "a long line wraps, and the screen scrolls"
+	println "rows kept:", S.Lines.length, "wrapped:", S.Lines[S.index_of(2)].Wrapped
+	S.feed "\x1b[2J\x1b[H"
+	events S
+	show S, "cleared"
+	S.feed "é ü\x1b[38;5;196mR\x1b[38;2;1;2;3mT\x1b[1;4;7mB\x1b[m"
+	show S, "letters of more than one byte, 256 colors, truecolor, bold"
+	long At = S.index_of(0)
+	println "looks:", S.Lines[At].Fg[3], S.Lines[At].Fg[4], S.Lines[At].Flags[5]
+	S.feed "\x1b[1;2H\x1b[2@\x1b[1;7H\x1b[P"
+	show S, "two put in, one taken out"
+	S.feed "\x1b[2;1Hrow2\x1b[3;1Hrow3\x1b[4;1Hrow4\x1b[2;3r\x1b[3;1H\n\n"
+	show S, "a scrolling region, rows 2 and 3"
+	S.feed "\x1b[r\x1b[?1049h\x1b[Hfull"
+	show S, "a full-screen program's own screen"
+	S.feed "\x1b[?1049l"
+	show S, "back, as it was"
+	S.feed "\x1b]133;C\x07\x1b]133;D;2\x07\x1b]7;file://host/home/tom/My%20Music\x07\x1b]6973;branch=main\x07"
+	S.feed "\x1b[6n\x1b[c\x1b]0;a title\x1b\\"
+	events S
+	println "title:", S.Title
+	S.feed "abc\x1b[3"
+	S.feed "1mred"
+	show S, "a code cut in two between pieces"
+	S.resize 12, 6
+	show S, "made bigger"
+	return 0
+}

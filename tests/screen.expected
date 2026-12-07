@@ -1,0 +1,79 @@
+-- text, a new line, and a color
+|hello|
+|world!|
+||
+||
+cursor 1 6
+colors of !: 1 then 6
+-- moved to, written over, a line cleared
+||
+|woxxd!|
+||
+||
+cursor 0 0
+-- a long line wraps, and the screen scrolls
+|woxxd!|
+||
+|1234567890|
+|abc|
+cursor 3 3
+rows kept: 5 wrapped: true
+event: cleared 1
+-- cleared
+||
+||
+||
+||
+cursor 0 0
+-- letters of more than one byte, 256 colors, truecolor, bold
+|é üRTB|
+||
+||
+||
+cursor 0 6
+looks: 196 16843267 25
+-- two put in, one taken out
+|é   üRB|
+||
+||
+||
+cursor 0 6
+-- a scrolling region, rows 2 and 3
+|é   üRB|
+||
+||
+|row4|
+cursor 2 0
+-- a full-screen program's own screen
+|full|
+||
+||
+||
+cursor 0 4
+-- back, as it was
+|é   üRB|
+||
+||
+|row4|
+cursor 0 0
+event: mark C 1 0
+event: mark D 2 1 0
+event: cwd /home/tom/My Music
+event: branch main
+answer: ESC[1;1R
+answer: ESC[?62;22c
+title: a title
+-- a code cut in two between pieces
+|abcredB|
+||
+||
+|row4|
+cursor 0 6
+-- made bigger
+||
+|abcredB|
+||
+||
+|row4|
+||
+cursor 1 6

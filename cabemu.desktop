@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Cabemu
+GenericName=Terminal
+Comment=A terminal: each command a card
+Exec=cabemu
+Icon=utilities-terminal
+Terminal=false
+Categories=System;TerminalEmulator;
+StartupWMClass=cabemu
