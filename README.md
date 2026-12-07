@@ -1,0 +1,72 @@
+# Cabemu
+
+A terminal for [Cabpatch](https://github.com/cabby-lang/cabpatch), written in
+[Cabby](https://github.com/cabby-lang/cabby), in the same look as
+[cabbar](https://github.com/cabby-lang/cabbar) and
+[CabRider](https://github.com/cabby-lang/cabrider).
+
+- **Each command a card.** What you ran, how it ended (✓, or its exit
+  code in red) and how long it took, with its output below: copy it, or
+  fold it away. Scroll back through them, and the card you're reading
+  keeps its header at the top.
+- **The line you type in is apart**, at the bottom, with the folder you're
+  in and the git branch. While a command runs, it waits: what you type
+  goes to the command (a password, a yes or no), and **Ctrl+C** stops it.
+- **Full-screen programs** (vim, htop, less) have the whole window, until
+  they end.
+- **A real terminal underneath**: colors (16, 256 and truecolor), the
+  cursor moving, clearing, scrolling regions, the alternate screen;
+  `TERM` is `xterm-256color`.
+
+## Using it
+
+| | |
+|---|---|
+| **Enter** | runs what's typed |
+| **Shift+Enter** | a new line in what's typed |
+| **Up**, **Down** | what you ran before (and your `~/.bash_history`) |
+| **Tab** | finishes a file's or folder's name |
+| **Left**, **Right**, **Home**, **End**, **Ctrl+A**, **Ctrl+E** | move in the line |
+| **Ctrl+U**, **Ctrl+K**, **Ctrl+W** | take out what's before, after, the word before |
+| **Ctrl+C** | stops what's running; with nothing running, clears the line |
+| **Ctrl+L** | clears the cards (`clear` does too) |
+| **Ctrl+D** | on an empty line: ends the shell, and Cabemu |
+| **Ctrl+Shift+C** | copies the last command's output |
+| **Ctrl+Shift+V**, **Shift+Insert** | pastes |
+| **Shift+Page Up**, **Shift+Page Down**, the wheel | scroll back; **Shift+End** to the end |
+
+`cabemu -e COMMAND` runs a command first.
+
+## How it knows where a command starts and ends
+
+Cabemu runs bash with settings of its own, after your `~/.bashrc`: a
+prompt that shows nothing (the line at the bottom is the prompt) but says
+where a command's output starts and ends, and how it ended (OSC 133, as
+kitty and WezTerm have it), the folder it's in (OSC 7), and the git
+branch. Without bash, it runs `sh`, as a plain terminal.
+
+## Building
+
+Cabby 1.86.0 or newer (pseudo-terminals, text typed as text, the
+clipboard), with SDL 3:
+
+```
+make
+make test        # the terminal on its own, and its window run by a script
+sudo make install
+```
+
+In Cabpatch's settings, so it's tiled with no border of Cabpatch's (it
+draws its own cards):
+
+```
+cabpatch.rule "cabemu", "borderless"
+cabpatch.bind "Alt+Return", "spawn cabemu"
+```
+
+## Not yet
+
+- Choosing text with the mouse to copy (Copy on a card copies its output)
+- A list of the commands run, and searching the output (Ctrl+F)
+- zsh and fish (bash, or a plain `sh`)
+- Characters two columns wide (CJK, emoji) take one
