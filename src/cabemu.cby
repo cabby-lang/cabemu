@@ -246,7 +246,7 @@ object cabemu : gui.window {
 	}
 
 	void got {
-		str Data = Shell.output
+		str Data = Shell.printed
 		S.feed Data
 		while S.Answers.length > 0 {
 			str Answer = S.Answers[0].copy
