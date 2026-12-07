@@ -53,11 +53,11 @@ text seq 1 300; press-key Return; pause 900; $(shot cards)
 wheel 1 400 300 8; pause 200; $(shot scrolled-back)
 text seq 1 50 | less; press-key Return; pause 900; $(shot full-screen)
 text q; pause 700;
-text printf '\\\\033[32mgreen\\\\033[0m\\\\n'; press-key Return; pause 700;
+text printf '\\033[32mgreen\\033[0m\\n'; press-key Return; pause 700;
 press-key Up; press-key Up; pause 100; $(shot history)
 press-key Ctrl+c; text echo last; press-key Return; pause 700; $(shot last)
 close"
-CABEMU_PRINT=1 CABBY_GUI_SCRIPT=$(echo "$SCRIPT" | tr '\n' ' ') timeout 90 "$EMU" >"$WORK/out" 2>&1 || fail "it ran (exit $?)"
+CABEMU_PRINT=1 CABBY_GUI_SCRIPT=$(printf '%s' "$SCRIPT" | tr '\n' ' ') timeout 90 "$EMU" >"$WORK/out" 2>&1 || fail "it ran (exit $?)"
 
 has() { grep -qF -- "$1" "$WORK/out" || fail "$2"; }
 has "card: echo hello | exit 0" "echo hello: a card that ended with 0"
