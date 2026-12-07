@@ -205,6 +205,7 @@ object cabemu : gui.window {
 		C.on_wheel wheeled
 		on_text typed
 		on_key keyed
+		on_focus focus_changed
 		every time.milliseconds(500), tick
 		Cwd = directories.current
 		Looking = -1
@@ -649,6 +650,17 @@ object cabemu : gui.window {
 		C.redraw
 	}
 
+	// (the keys come or go: every card's edge shows it)
+	void focus_changed {
+		C.redraw
+	}
+
+	// a card's edge: lit on every card while the window has the keys (as
+	// Cabpatch's border would be, round the whole window), plain without
+	str edge {
+		return has_focus ? ACCENT.copy : BORDER.copy
+	}
+
 	void tick {
 		if Running {
 			C.redraw
@@ -764,7 +776,8 @@ object cabemu : gui.window {
 	}
 
 	void draw_title double W {
-		look.card_at C, 0.0, 0.0, W, TITLE_HIGH
+		str Edge = edge
+		look.card_edged C, 0.0, 0.0, W, TITLE_HIGH, Edge
 		look.icon C, "terminal", 14.0, 13.0, 18.0, ACCENT
 		C.set_font "Sans Bold 13"
 		C.set_color TEXT
@@ -790,7 +803,8 @@ object cabemu : gui.window {
 	void draw_full double W {
 		double Top = output_top
 		double High = (double)C.height - Top
-		look.card_edged C, 0.0, Top, W, High, ACCENT
+		str Edge = edge
+		look.card_edged C, 0.0, Top, W, High, Edge
 		double X = 12.0
 		double Y = Top + 10.0
 		C.clip 1.0, Top + 1.0, W - 2.0, High - 2.0
@@ -881,7 +895,11 @@ object cabemu : gui.window {
 		block B = Blocks[I].copy
 		bool Live = B.To < 0
 		bool Bad = !Live && B.Exit != 0
-		str Edge = Live ? ACCENT.copy : (Bad ? "#f38ba873" : BORDER.copy)
+		// (one that failed keeps its red: lit while the window has the keys)
+		str Edge = edge
+		if Bad {
+			Edge = has_focus ? DANGER.copy : "#f38ba873"
+		}
 		look.card_edged C, X, Y, W, H, Edge
 		draw_header I, X, Y, W
 		if B.Folded || B.From < 0 {
@@ -1008,7 +1026,8 @@ object cabemu : gui.window {
 	// the line at the bottom: what's typed, or what's running
 	void draw_input double W {
 		double Y = (double)C.height - INPUT_HIGH
-		look.card_edged C, 0.0, Y, W, INPUT_HIGH, Running ? BORDER.copy : ACCENT.copy
+		str Edge = edge
+		look.card_edged C, 0.0, Y, W, INPUT_HIGH, Edge
 		// what it's in: the folder, the branch
 		C.set_font "Sans 11"
 		double ChipX = 14.0
