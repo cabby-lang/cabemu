@@ -31,9 +31,13 @@ A terminal for [Cabpatch](https://github.com/cabby-lang/cabpatch), written in
 | **Ctrl+C** | stops what's running; with nothing running, clears the line |
 | **Ctrl+L** | clears the cards (`clear` does too) |
 | **Ctrl+D** | on an empty line: ends the shell, and Cabemu |
-| **Ctrl+Shift+C** | copies the last command's output |
+| **Ctrl+Shift+C** | copies what's chosen with the mouse, or else the last command's output |
 | **Ctrl+Shift+V**, **Shift+Insert** | pastes |
 | **Shift+Page Up**, **Shift+Page Down**, the wheel | scroll back; **Shift+End** to the end |
+
+Drag over the output with the mouse to choose some of it (from one card's
+rows into another's, if you like): it's lit, and **Copy what's chosen**
+(or Ctrl+Shift+C) copies it. A click on its own lets it go.
 
 `cabemu -e COMMAND` runs a command first.
 
@@ -66,7 +70,6 @@ cabpatch.bind "Alt+Return", "spawn cabemu"
 
 ## Not yet
 
-- Choosing text with the mouse to copy (Copy on a card copies its output)
 - A list of the commands run, and searching the output (Ctrl+F)
 - zsh and fish (bash, or a plain `sh`)
 - Characters two columns wide (CJK, emoji) take one

@@ -56,6 +56,8 @@ text q; pause 700;
 text printf '\\033[32mgreen\\033[0m\\n'; press-key Return; pause 700;
 press-key Up; press-key Up; pause 100; $(shot history)
 press-key Ctrl+c; text echo last; press-key Return; pause 700; $(shot last)
+text seq 7 9; press-key Return; pause 700;
+press 1 33 432; drag 1 60 472; drag 1 40 492; point 1 40 492; pause 100; $(shot chosen)
 close"
 CABEMU_PRINT=1 CABBY_GUI_SCRIPT=$(printf '%s' "$SCRIPT" | tr '\n' ' ') timeout 90 "$EMU" >"$WORK/out" 2>&1 || fail "it ran (exit $?)"
 
@@ -77,5 +79,6 @@ has "folder: $HOME/fruit" "cd: the folder it's in, as bash said (OSC 7)"
 has "running: false" "nothing left running"
 ! grep -q "card: cd ~/fruit | exit 0" "$WORK/out" || true
 grep -A1 "card: printf" "$WORK/out" | grep -q "  green" || fail "a color code: the text, without the code"
+has "chosen: [7|8|9]" "dragged over seq 7 9's output: those rows chosen"
 ok "its window: commands as cards (output, exit status), Tab, a program that asks, Ctrl+C, a full-screen program, cd, colors"
 echo "all passed"
