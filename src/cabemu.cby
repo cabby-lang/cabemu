@@ -660,7 +660,7 @@ object cabemu : gui.window {
 		Choosing = false
 		long Row = 0
 		int Col = 0
-		if cell_at(X, Y, Row, Col) {
+		if cell_at X, Y, Row, Col {
 			FromRow = Row
 			FromCol = Col
 			ToRow = Row
@@ -766,7 +766,7 @@ object cabemu : gui.window {
 			}
 			Out.add Row
 		}
-		return Out.join("\n")
+		return Out.join "\n"
 	}
 
 	void act const str &What {
