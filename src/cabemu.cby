@@ -56,6 +56,13 @@ struct spot {
 	str What                      // "copy 3", "fold 3", "end", "stop"
 }
 
+// a row of output where it's drawn: for finding the cell under the mouse
+struct rowspot {
+	double Y
+	double X                      // where its first cell starts, across
+	long Number                   // the row's number (for good, as a card's)
+}
+
 long now_ms {
 	return (long)time.now / 1000000
 }
@@ -194,6 +201,15 @@ object cabemu : gui.window {
 	int Rows
 	list spot Spots
 	bool Ended
+	// some of the output chosen, with the mouse: from where it was pressed
+	// (row and column) to where it's dragged
+	list rowspot RowSpots
+	bool Choosing                 // the button's held: dragging out a choice
+	bool Chosen                   // there's a choice (more than nothing)
+	long FromRow
+	int FromCol
+	long ToRow
+	int ToCol
 
 	void build {
 		set_title "Cabemu"
@@ -202,6 +218,7 @@ object cabemu : gui.window {
 		C = add_canvas 0, 0
 		C.on_draw draw
 		C.on_click clicked
+		C.on_mouse_move moved
 		C.on_wheel wheeled
 		on_text typed
 		on_key keyed
@@ -378,7 +395,12 @@ object cabemu : gui.window {
 		str K = key
 		// the window's own keys, whatever's running
 		if K == "ctrl+C" {
-			copy_last
+			// (Ctrl+Shift+C: what's chosen, else the last command's output)
+			if Chosen {
+				gui.set_clipboard chosen_text
+			} else {
+				copy_last
+			}
 			return
 		} else if K == "ctrl+V" || K == "shift+insert" {
 			paste
@@ -631,7 +653,120 @@ object cabemu : gui.window {
 		}
 		if Hit.length > 0 {
 			act Hit
+			return
 		}
+		// pressed on the output: a choice starts there (nothing, till it's dragged)
+		Chosen = false
+		Choosing = false
+		long Row = 0
+		int Col = 0
+		if cell_at X, Y, Row, Col {
+			FromRow = Row
+			FromCol = Col
+			ToRow = Row
+			ToCol = Col
+			Choosing = true
+		}
+		C.redraw
+	}
+
+	// the mouse moved: dragged, the choice goes to where it is
+	void moved {
+		if !Choosing {
+			return
+		}
+		if !gui.mouse_held {
+			Choosing = false      // (let go)
+			C.redraw
+			return
+		}
+		long Row = 0
+		int Col = 0
+		if cell_at((double)C.mouse_x, (double)C.mouse_y, Row, Col) {
+			ToRow = Row
+			ToCol = Col
+			Chosen = ToRow != FromRow || ToCol != FromCol
+			C.redraw
+		}
+	}
+
+	// the cell at X, Y (between two: the one after): its row's number and
+	// column; above the output, its first; below, past the last row's end
+	bool cell_at double X, double Y, long &Row, int &Col {
+		if RowSpots.length == 0 || S.Alt {
+			return false
+		}
+		int Best = -1
+		for i in RowSpots.length {
+			if Y >= RowSpots[i].Y && Y < RowSpots[i].Y + LineH {
+				Best = (int)i
+			}
+		}
+		if Best < 0 {
+			// (outside the rows: the nearest, its start or end)
+			Best = 0
+			for i in RowSpots.length {
+				double Gap = Y < RowSpots[i].Y ? RowSpots[i].Y - Y : Y - RowSpots[i].Y - LineH
+				double BestGap = Y < RowSpots[Best].Y ? RowSpots[Best].Y - Y : Y - RowSpots[Best].Y - LineH
+				if Gap < BestGap {
+					Best = (int)i
+				}
+			}
+		}
+		Row = RowSpots[Best].Number
+		double Across = (X - RowSpots[Best].X) / CellW
+		Col = Across < 0.0 ? 0 : (int)(Across + 0.5)
+		if Col > Cols {
+			Col = Cols
+		}
+		return true
+	}
+
+	// the choice, first to last: whether row R, column K is in it
+	bool chosen_cell long R, int K {
+		if !Chosen {
+			return false
+		}
+		bool Forward = FromRow < ToRow || (FromRow == ToRow && FromCol <= ToCol)
+		long R0 = Forward ? FromRow : ToRow
+		int C0 = Forward ? FromCol : ToCol
+		long R1 = Forward ? ToRow : FromRow
+		int C1 = Forward ? ToCol : FromCol
+		if R < R0 || R > R1 {
+			return false
+		}
+		if R == R0 && K < C0 {
+			return false
+		}
+		if R == R1 && K >= C1 {
+			return false
+		}
+		return true
+	}
+
+	// what's chosen, as text: its rows' cells, each row's spaces at its end left off
+	str chosen_text {
+		bool Forward = FromRow < ToRow || (FromRow == ToRow && FromCol <= ToCol)
+		long R0 = Forward ? FromRow : ToRow
+		long R1 = Forward ? ToRow : FromRow
+		list str Out
+		for r in R0 to R1 {
+			long At = S.index_of_number((long)r)
+			str Row
+			if At >= 0 {
+				long N = S.Lines[At].Chars.length
+				for k in N {
+					if chosen_cell((long)r, (int)k) {
+						Row += S.Lines[At].Chars[k]
+					}
+				}
+			}
+			while Row.length > 0 && Row[Row.length - 1] == ' ' {
+				Row = Row.length > 1 ? Row[0 to Row.length - 2] : ""
+			}
+			Out.add Row
+		}
+		return Out.join "\n"
 	}
 
 	void act const str &What {
@@ -642,6 +777,9 @@ object cabemu : gui.window {
 		} else if Parts[0] == "fold" {
 			int I = Parts[1].to_int
 			Blocks[I].Folded = !Blocks[I].Folded
+		} else if Parts[0] == "chosen" {
+			gui.set_clipboard chosen_text
+			Chosen = false
 		} else if Parts[0] == "end" {
 			Scroll = 0.0
 		} else if Parts[0] == "stop" {
@@ -765,6 +903,7 @@ object cabemu : gui.window {
 		fit_terminal
 		fit_scroll
 		Spots.clear
+		RowSpots.clear
 		double W = (double)C.width
 		if S.Alt {
 			draw_full W
@@ -870,6 +1009,25 @@ object cabemu : gui.window {
 			C.set_color ACCENT
 			C.round_rectangle BarX + 2.5, Top + Visible * From + 0.5, BAR_WIDE - 5.0, Visible * (To - From) - 1.0, 7.0
 		}
+		// something chosen: a way to copy it (Ctrl+Shift+C too)
+		if Chosen && !Choosing {
+			C.set_font "Sans Bold 12"
+			str Words = "Copy what's chosen"
+			double PillW = C.text_width(Words) + 28.0
+			double PillX = CardW - PillW - 16.0
+			double PillY = Bottom - (Scroll > 1.0 ? 88.0 : 48.0)
+			C.set_color ACCENT
+			C.fill_round_rectangle PillX, PillY, PillW, 32.0, 16.0
+			C.set_color ON_ACCENT
+			C.write PillX + 14.0, PillY + 8.0, Words
+			spot P
+			P.X = PillX
+			P.Y = PillY
+			P.W = PillW
+			P.H = 32.0
+			P.What = "chosen"
+			Spots.add P
+		}
 		// scrolled back: the way to the end
 		if Scroll > 1.0 {
 			C.set_font "Sans Bold 12"
@@ -922,6 +1080,22 @@ object cabemu : gui.window {
 			}
 			bool CursorHere = Live && (long)r == S.cursor_number && S.CursorShown
 			draw_row At, X + TEXT_LEFT, RowTop, CursorHere
+			RowSpots.add rowspot{.Y = RowTop, .X = X + TEXT_LEFT, .Number = (long)r}
+			if Chosen {
+				// (what's chosen of it, lit)
+				int First = -1
+				int Last = -1
+				for k in Cols + 1 {
+					if chosen_cell((long)r, (int)k) {
+						First = First < 0 ? (int)k : First
+						Last = (int)k
+					}
+				}
+				if First >= 0 {
+					C.set_color "#89b4fa4d"
+					C.fill_rectangle X + TEXT_LEFT + (double)First * CellW, RowTop, (double)(Last - First + 1) * CellW, LineH
+				}
+			}
 		}
 		C.unclip
 	}
@@ -1115,6 +1289,9 @@ object cabemu : gui.window {
 		}
 		println "folder:", Cwd
 		println "running:", Running
+		if Chosen {
+			println "chosen: [" + chosen_text.replace("\n", "|") + "]"
+		}
 	}
 }
 
