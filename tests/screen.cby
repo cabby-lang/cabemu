@@ -57,5 +57,13 @@ int main {
 	show S, "a code cut in two between pieces"
 	S.resize 12, 6
 	show S, "made bigger"
+	// a long listing: the oldest rows let go of, a thousand at a time,
+	// the rest kept in order
+	str Many = ""
+	for N in 1 to 22000 {
+		Many += N.text + "\r\n"
+	}
+	S.feed Many
+	println "kept:", S.Lines.length, "let go:", S.Dropped, "oldest kept:", S.Lines[0].Chars.join(""), "newest:", S.Lines[S.index_of(4)].Chars.join("")
 	return 0
 }

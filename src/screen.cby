@@ -312,13 +312,23 @@ object screen {
 		}
 	}
 
-	// the scrollback kept to MOST_KEPT rows: the oldest let go of
+	// the scrollback kept to MOST_KEPT rows: the oldest let go of, a
+	// thousand at once. (The rest are moved out from the end and back,
+	// each moved, not copied: taking the first out a thousand times moved
+	// every row along each time, twenty million moves a thousand lines,
+	// and a long listing slowed to a crawl once the scrollback was full.)
 	void let_go {
 		if Lines.length <= MOST_KEPT + Rows + 1000 {
 			return
 		}
-		for k in 1000 {
-			Lines.remove_at 0
+		long Keep = Lines.length - 1000
+		list row Back
+		for k in Keep {
+			Back.add Lines.take_last
+		}
+		Lines.clear
+		for k in Keep {
+			Lines.add Back.take_last
 		}
 		Dropped += 1000
 	}
