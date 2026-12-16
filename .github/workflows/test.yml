@@ -9,7 +9,7 @@ on:
 env:
   # the branch to build Cabby from while what Cabemu needs waits in it
   # (main once it's merged and gone)
-  CABBY_REF: pty
+  CABBY_REF: ${{ github.head_ref || 'main' }}
 
 jobs:
   arch:
