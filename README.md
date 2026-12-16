@@ -41,6 +41,14 @@ rows into another's, if you like): it's lit, and **Copy what's chosen**
 
 `cabemu -e COMMAND` runs a command first.
 
+## Its look
+
+It's drawn with the desktop's look (Cabby's, `~/.config/cabby/look`, which
+Cabpatch writes): in Cabpatch's Cabby style, cards apart and round, the
+desktop showing between them; in its minimal style, one window, square and
+plain. A change to the look (in Cabsettings, or `cabpatch.look` in
+config.cby) shows within a couple of seconds.
+
 ## How it knows where a command starts and ends
 
 Cabemu runs bash with settings of its own, after your `~/.bashrc`: a
@@ -51,7 +59,7 @@ branch. Without bash, it runs `sh`, as a plain terminal.
 
 ## Building
 
-Cabby 1.86.0 or newer (pseudo-terminals, text typed as text, the
+Cabby 1.93.0 or newer (the look, pseudo-terminals, text typed as text, the
 clipboard), with SDL 3:
 
 ```

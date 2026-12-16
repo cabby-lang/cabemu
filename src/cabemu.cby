@@ -26,7 +26,6 @@ use time
 use local look
 use local screen
 
-const double GAP = 8.0
 const double TITLE_HIGH = 44.0
 const double INPUT_HIGH = 92.0
 const double HEADER_HIGH = 36.0
@@ -215,6 +214,10 @@ object cabemu : gui.window {
 		set_title "Cabemu"
 		set_size 900, 620
 		set_background "transparent"
+		// (the look's cards apart: the desktop round them; one window: edge to edge)
+		if !look.cards {
+			set_margin 0
+		}
 		C = add_canvas 0, 0
 		C.on_draw draw
 		C.on_click clicked
@@ -855,18 +858,18 @@ object cabemu : gui.window {
 		for i in Blocks.length {
 			double H = height_of((int)i)
 			if H > 0.0 {
-				All += H + GAP
+				All += H + look.gap
 			}
 		}
 		return All
 	}
 
 	double output_top {
-		return TITLE_HIGH + GAP
+		return TITLE_HIGH + look.gap
 	}
 
 	double output_bottom {
-		return S.Alt ? (double)C.height : (double)C.height - INPUT_HIGH - GAP
+		return S.Alt ? (double)C.height : (double)C.height - INPUT_HIGH - look.gap
 	}
 
 	void fit_scroll {
@@ -896,7 +899,7 @@ object cabemu : gui.window {
 	// ---- drawing
 
 	void draw {
-		C.fill_with "transparent"
+		C.fill_with look.window_fill
 		C.set_font FONT
 		CellW = C.text_width("0000000000") / 10.0
 		LineH = 20.0
@@ -982,7 +985,7 @@ object cabemu : gui.window {
 					StickyBottom = At
 				}
 			}
-			At = CardTop - GAP
+			At = CardTop - look.gap
 		}
 		if Sticky >= 0 {
 			double HeaderY = StickyBottom - HEADER_HIGH < Top ? StickyBottom - HEADER_HIGH : Top
@@ -1004,7 +1007,7 @@ object cabemu : gui.window {
 			}
 			double From = (Total - Scroll - Visible) / Total
 			double To = (Total - Scroll) / Total
-			C.set_color "#89b4fa59"
+			C.set_color "@accent/35"
 			C.fill_round_rectangle BarX + 2.0, Top + Visible * From, BAR_WIDE - 4.0, Visible * (To - From), 7.0
 			C.set_color ACCENT
 			C.round_rectangle BarX + 2.5, Top + Visible * From + 0.5, BAR_WIDE - 5.0, Visible * (To - From) - 1.0, 7.0
@@ -1056,7 +1059,7 @@ object cabemu : gui.window {
 		// (one that failed keeps its red: lit while the window has the keys)
 		str Edge = edge
 		if Bad {
-			Edge = has_focus ? DANGER.copy : "#f38ba873"
+			Edge = has_focus ? DANGER.copy : "@danger/45"
 		}
 		look.card_edged C, X, Y, W, H, Edge
 		draw_header I, X, Y, W
@@ -1092,7 +1095,7 @@ object cabemu : gui.window {
 					}
 				}
 				if First >= 0 {
-					C.set_color "#89b4fa4d"
+					C.set_color "@accent/30"
 					C.fill_rectangle X + TEXT_LEFT + (double)First * CellW, RowTop, (double)(Last - First + 1) * CellW, LineH
 				}
 			}
@@ -1107,11 +1110,11 @@ object cabemu : gui.window {
 		bool Live = B.To < 0
 		bool Bad = !Live && B.Exit != 0
 		C.set_color CARD
-		C.fill_round_rectangle X + 1.0, Y + 1.0, W - 2.0, HEADER_HIGH - 1.0, CARD_RADIUS
-		C.set_color Live ? "#89b4fa14" : "#24273a"
-		C.fill_round_rectangle X + 1.0, Y + 1.0, W - 2.0, HEADER_HIGH - 1.0, CARD_RADIUS
+		C.fill_round_rectangle X + 1.0, Y + 1.0, W - 2.0, HEADER_HIGH - 1.0, look.card_radius
+		C.set_color Live ? "@accent/8" : "@field"
+		C.fill_round_rectangle X + 1.0, Y + 1.0, W - 2.0, HEADER_HIGH - 1.0, look.card_radius
 		str Chip = Live ? "running · " + how_long(now_ms - B.Started) : (Bad ? "exit " + B.Exit.text + " · " + how_long(B.Took) : "✓ " + how_long(B.Took))
-		str ChipFill = Live ? "#f9e2af29" : (Bad ? "#f38ba829" : "#a6e3a124")
+		str ChipFill = Live ? "@warm/16" : (Bad ? "@danger/16" : "@good/14")
 		str ChipInk = Live ? WARM.copy : (Bad ? DANGER.copy : GOOD.copy)
 		C.set_font "Sans Bold 11"
 		double ChipW = C.text_width(Chip) + 16.0
@@ -1192,7 +1195,7 @@ object cabemu : gui.window {
 		}
 		if CursorHere {
 			double CursorX = X + (double)(S.X >= S.Cols ? S.Cols - 1 : S.X) * CellW
-			C.set_color "#cdd6f4b3"
+			C.set_color "@text/70"
 			C.fill_rectangle CursorX, Y + 1.0, CellW, LineH - 2.0
 		}
 	}
@@ -1236,7 +1239,7 @@ object cabemu : gui.window {
 			double ButtonW = C.text_width("Stop  Ctrl+C") + 24.0
 			double ButtonX = W - 12.0 - ButtonW
 			C.set_color BORDER
-			C.fill_round_rectangle ButtonX, LineY - 6.0, ButtonW, 30.0, CONTROL_RADIUS
+			C.fill_round_rectangle ButtonX, LineY - 6.0, ButtonW, 30.0, look.control_radius
 			C.set_color TEXT
 			C.write ButtonX + 12.0, LineY, "Stop"
 			C.set_font "Mono 11"

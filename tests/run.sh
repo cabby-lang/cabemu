@@ -10,6 +10,8 @@
 #
 #   tests/run.sh ./cabemu [where-to-put-the-pictures]
 set -eu
+# (the Cabby style's look, whatever this computer's is: tests/look)
+export CABBY_LOOK="$(cd "$(dirname "$0")" && pwd)/look"
 
 EMU=${1:-./cabemu}
 case $EMU in /*) ;; *) EMU=$PWD/$EMU ;; esac
