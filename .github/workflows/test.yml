@@ -7,9 +7,9 @@ on:
   pull_request:
 
 env:
-  # the branch to build Cabby from while what Cabemu needs waits in it
-  # (main once it's merged and gone)
-  CABBY_REF: pty
+  # Cabby's branch of the same name as this one, if there is one (what
+  # Cabemu needs waiting there), else main
+  CABBY_REF: ${{ github.head_ref || 'main' }}
 
 jobs:
   arch:
