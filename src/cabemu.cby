@@ -22,6 +22,7 @@ use files
 use directories
 use shell
 use os
+use settings
 use time
 use local look
 use local screen
@@ -31,9 +32,6 @@ const double INPUT_HIGH = 92.0
 const double HEADER_HIGH = 36.0
 const double TEXT_LEFT = 30.0     // a card's rows: where they start, across
 const double BAR_WIDE = 18.0      // the scrollbar, a map of the session
-const str FONT = "Mono 13"
-const str FONT_BOLD = "Mono Bold 13"
-const str INPUT_FONT = "Mono 14"
 
 // one command, and where its output is (rows by their number for good)
 struct block {
@@ -196,6 +194,13 @@ object cabemu : gui.window {
 	double Scroll                 // how far back, from the end, in pixels
 	double CellW
 	double LineH
+	// its settings (Cabsettings' Programs page sets them too): the text's
+	// size, and its fonts; the shell it runs ("": bash); the lines kept
+	int Size
+	str Font
+	str FontBold
+	str InputFont
+	str ShellWanted
 	int Cols
 	int Rows
 	list spot Spots
@@ -213,6 +218,14 @@ object cabemu : gui.window {
 	void build {
 		set_title "Cabemu"
 		set_size 900, 620
+		Size = settings.number "cabemu", "size", 13
+		Size = Size < 8 ? 8 : (Size > 32 ? 32 : Size)
+		Font = "Mono " + Size.text
+		FontBold = "Mono Bold " + Size.text
+		InputFont = "Mono " + (Size + 1).text
+		ShellWanted = settings.get "cabemu", "shell", ""
+		S.Kept = settings.number "cabemu", "kept", 20000
+		S.Kept = S.Kept < 500 ? 500 : S.Kept
 		set_background "transparent"
 		// (the look's cards apart: the desktop round them; one window: edge to edge)
 		if !look.cards {
@@ -254,8 +267,13 @@ object cabemu : gui.window {
 		Shell.on_output got
 		Shell.on_end ended
 		list str Have = {"sh", "-c", "command -v bash >/dev/null"}
-		if shell.program_status(Have) == 0 {
-			Shell.start "exec bash --rcfile '" + RcFile + "' -i"
+		bool Bash = ShellWanted.length == 0 || ShellWanted.ends_with("bash")
+		if ShellWanted.length > 0 && !Bash {
+			// (another shell, as its settings say: no cards, as bash's marks make them)
+			Shell.start "exec " + ShellWanted + " -i"
+		} else if shell.program_status(Have) == 0 {
+			str Bashs = ShellWanted.length > 0 ? ShellWanted.copy : "bash"
+			Shell.start "exec " + Bashs + " --rcfile '" + RcFile + "' -i"
 		} else {
 			// (no bash: a plain shell, with no cards; what's typed goes to it)
 			Shell.start "exec sh -i"
@@ -923,9 +941,9 @@ object cabemu : gui.window {
 
 	void draw {
 		C.fill_with look.window_fill
-		C.set_font FONT
+		C.set_font Font
 		CellW = C.text_width("0000000000") / 10.0
-		LineH = 20.0
+		LineH = (double)(int)((double)Size * 20.0 / 13.0 + 0.5)
 		fit_terminal
 		fit_scroll
 		Spots.clear
@@ -1178,7 +1196,7 @@ object cabemu : gui.window {
 				Right -= 6.0
 			}
 		}
-		C.set_font FONT
+		C.set_font Font
 		C.set_color FAINT
 		C.write X + 12.0, Y + 9.0, "$"
 		C.set_color TEXT
@@ -1217,7 +1235,7 @@ object cabemu : gui.window {
 				C.fill_rectangle RunX, Y, RunW + 0.5, LineH
 			}
 			if Run.trim.length > 0 {
-				C.set_font (Flags & BOLD) != 0 ? FONT_BOLD : FONT
+				C.set_font (Flags & BOLD) != 0 ? FontBold : Font
 				C.set_color (Flags & DIM) != 0 ? Ink + "99" : Ink
 				C.write RunX, Y + 2.0, Run
 				if (Flags & UNDERLINE) != 0 {
@@ -1286,7 +1304,7 @@ object cabemu : gui.window {
 			Spots.add P
 			return
 		}
-		C.set_font INPUT_FONT
+		C.set_font InputFont
 		C.set_color ACCENT
 		C.write 14.0, LineY, "›"
 		C.set_color TEXT

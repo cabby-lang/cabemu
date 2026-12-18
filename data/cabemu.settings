@@ -1,0 +1,7 @@
+// Cabemu's settings, as Cabsettings' Programs page shows them (use
+// settings): kept in ~/.config/cabemu/settings, read as it starts
+name Cabemu
+icon terminal
+size | number 8 32 | 13 | The text's size
+shell | text | | The shell it runs (none: bash, with its commands as cards)
+kept | choice 1000 5000 20000 50000 100000 | 20000 | Lines of output kept

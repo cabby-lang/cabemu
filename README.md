@@ -41,6 +41,12 @@ rows into another's, if you like): it's lit, and **Copy what's chosen**
 
 `cabemu -e COMMAND` runs a command first.
 
+**Its settings** are kept in `~/.config/cabemu/settings` and shown on
+Cabsettings' Programs page too (`make install` puts its description in
+`share/cabby/settings`): the text's size (8 to 32), the shell it runs
+(none: bash, with its commands as cards; another shell has no cards), and
+how many lines of output it keeps. Read as it starts.
+
 ## Its look
 
 It's drawn with the desktop's look (Cabby's, `~/.config/cabby/look`, which
@@ -59,7 +65,7 @@ branch. Without bash, it runs `sh`, as a plain terminal.
 
 ## Building
 
-Cabby 1.93.0 or newer (the look, pseudo-terminals, text typed as text, the
+Cabby 1.99.0 or newer (the look, pseudo-terminals, text typed as text, the
 clipboard), with SDL 3:
 
 ```
