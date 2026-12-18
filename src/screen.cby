@@ -63,6 +63,7 @@ object screen {
 	int Fg
 	int Bg
 	int Flags
+	int Kept = 20000            // rows of scrollback kept (MOST_KEPT, unless it's set)
 	int Top                     // the scrolling region: rows Top to Bottom
 	int Bottom
 	bool CursorShown
@@ -325,7 +326,7 @@ object screen {
 	// every row along each time, twenty million moves a thousand lines,
 	// and a long listing slowed to a crawl once the scrollback was full.)
 	void let_go {
-		if Lines.length <= MOST_KEPT + Rows + 1000 {
+		if Lines.length <= (long)Kept + (long)Rows + 1000 {
 			return
 		}
 		long Keep = Lines.length - 1000

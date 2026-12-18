@@ -7,7 +7,7 @@
 #   make install    into $(PREFIX)/bin, with a .desktop file
 #   make uninstall  takes them out again
 #
-# Needs Cabby 1.93.0 or newer (the look, pseudo-terminals, text typed as text, the
+# Needs Cabby 1.99.0 or newer (its settings: the settings library; the look, pseudo-terminals, text typed as text, the
 # clipboard, a canvas's clipping).
 
 CABBY   ?= cabby
@@ -30,9 +30,10 @@ test: cabemu
 install: cabemu
 	install -Dm755 cabemu $(DESTDIR)$(PREFIX)/bin/cabemu
 	install -Dm644 cabemu.desktop $(DESTDIR)$(PREFIX)/share/applications/cabemu.desktop
+	install -Dm644 data/cabemu.settings $(DESTDIR)$(PREFIX)/share/cabby/settings/cabemu.settings
 
 uninstall:
-	rm -f $(DESTDIR)$(PREFIX)/bin/cabemu $(DESTDIR)$(PREFIX)/share/applications/cabemu.desktop
+	rm -f $(DESTDIR)$(PREFIX)/bin/cabemu $(DESTDIR)$(PREFIX)/share/applications/cabemu.desktop $(DESTDIR)$(PREFIX)/share/cabby/settings/cabemu.settings
 
 clean:
 	rm -f cabemu
