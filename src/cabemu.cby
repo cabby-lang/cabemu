@@ -841,6 +841,26 @@ object cabemu : gui.window {
 		return End
 	}
 
+	// a running card's rows below the cursor that aren't blank, as apt's
+	// progress bar on the screen's last row: shown straight after the rest
+	// (the blank rows between left out), at most three
+	list long rows_below int I {
+		list long Out
+		block B = Blocks[I].copy
+		if B.To >= 0 || B.From < 0 || I != (int)Blocks.length - 1 || S.Alt {
+			return Out
+		}
+		long After = rows_end I
+		long Last = S.number_of S.Rows - 1
+		for r in After to Last {
+			long At = S.index_of_number((long)r)
+			if At >= 0 && S.text_of(At).trim.length > 0 && Out.length < 3 {
+				Out.add (long)r
+			}
+		}
+		return Out
+	}
+
 	double height_of int I {
 		long From = Blocks[I].From
 		if Blocks[I].Command.length == 0 && (From < 0 || rows_end(I) <= From) {
@@ -849,6 +869,9 @@ object cabemu : gui.window {
 		double H = HEADER_HIGH
 		if !Blocks[I].Folded && From >= 0 && rows_end(I) > From {
 			H += (double)(rows_end(I) - From) * LineH + 14.0
+		}
+		if !Blocks[I].Folded {
+			H += (double)rows_below(I).length * LineH
 		}
 		return H
 	}
@@ -1099,6 +1122,15 @@ object cabemu : gui.window {
 					C.fill_rectangle X + TEXT_LEFT + (double)First * CellW, RowTop, (double)(Last - First + 1) * CellW, LineH
 				}
 			}
+		}
+		// (and what's below the cursor: apt's progress bar)
+		double BelowY = RowY + (double)(End - B.From) * LineH
+		for r in rows_below I {
+			long At = S.index_of_number r
+			if At >= 0 && BelowY + LineH >= Top && BelowY <= Bottom {
+				draw_row At, X + TEXT_LEFT, BelowY, false
+			}
+			BelowY += LineH
 		}
 		C.unclip
 	}

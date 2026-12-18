@@ -78,3 +78,10 @@ cursor 0 6
 ||
 cursor 1 6
 kept: 21002 let go: 1000 oldest kept: 1000 newest: 22000
+-- apt: its progress bar kept on the last row
+|Get:3|
+|Get:4|
+||
+|[ 40%] ###|
+cursor 2 0
+kept above: 2 first: Get:1
