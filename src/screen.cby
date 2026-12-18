@@ -293,6 +293,13 @@ object screen {
 			if Top == 0 && Bottom == Rows - 1 && !Alt {
 				Lines.add blank_row
 				let_go
+			} else if Top == 0 && !Alt {
+				// (a region from the top, as apt's while its progress bar
+				// holds the last row: what scrolls off is kept, as xterm
+				// keeps it; the rows below the region stay where they are)
+				long To = index_of(Bottom) + 1
+				Lines.insert To, blank_row
+				let_go
 			} else {
 				long At = index_of Top
 				Lines.remove_at At

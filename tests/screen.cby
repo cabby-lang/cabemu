@@ -65,5 +65,15 @@ int main {
 	}
 	S.feed Many
 	println "kept:", S.Lines.length, "let go:", S.Dropped, "oldest kept:", S.Lines[0].Chars.join(""), "newest:", S.Lines[S.index_of(4)].Chars.join("")
+	// apt's progress bar: the region all but the last row, the bar written
+	// there (the cursor saved and put back), the lines scrolling above it,
+	// what scrolls off kept
+	screen A
+	A.start 12, 4
+	A.feed "\x1b7\x1b[0;3r\x1b8\x1b[1A"
+	A.feed "\x1b7\x1b[4;0f[ 40%] ###\x1b8"
+	A.feed "Get:1\r\nGet:2\r\nGet:3\r\nGet:4\r\n"
+	show A, "apt: its progress bar kept on the last row"
+	println "kept above:", A.Lines.length - (long)A.Rows, "first:", A.text_of(0)
 	return 0
 }
