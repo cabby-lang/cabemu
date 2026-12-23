@@ -24,7 +24,7 @@ use shell
 use os
 use settings
 use time
-use local look
+use look
 use local screen
 
 const double TITLE_HIGH = 44.0
