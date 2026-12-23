@@ -449,9 +449,28 @@ object cabemu : gui.window {
 		C.redraw
 	}
 
+	// whether a command goes on to the next line: its last character an
+	// unescaped backslash ("\\" at the end is a backslash itself)
+	bool goes_on const str &Text const {
+		long End = Text.length
+		while End > 0 && (Text[End - 1] == ' ' || Text[End - 1] == '\t') {
+			End--
+		}
+		int Slashes = 0
+		while End > 0 && Text[End - 1] == '\\' {
+			Slashes++
+			End--
+		}
+		return Slashes % 2 == 1
+	}
+
 	// the line being typed: moving in it, and changing it
 	void edit const str &K {
-		if K == "enter" {
+		if K == "enter" && goes_on(Input) {
+			// (a line ending in a backslash goes on to the next, as in bash:
+			// the command's run once it's all there)
+			insert "\n"
+		} else if K == "enter" {
 			if Input.trim.length > 0 {
 				str Command = Input.copy
 				Input = ""

@@ -5,7 +5,7 @@
 #     into rows, the same as tests/screen.expected;
 #  2. its window, run by a script with no screen, a real bash in it:
 #     commands typed and run, each its card (its output, how it ended),
-#     a command that asks for something, Ctrl+C, a full-screen program,
+#     a command over two lines (a backslash), a command that asks for something, Ctrl+C, a full-screen program,
 #     cd, clear, Tab; and pictures of it.
 #
 #   tests/run.sh ./cabemu [where-to-put-the-pictures]
@@ -44,6 +44,7 @@ shot() { [ -n "$SHOTS" ] && echo "shot $SHOTS/$1.png;" || true; }
 SCRIPT="pause 1500;
 text cd ~/fruit; press-key Return; pause 700;
 text echo hello; press-key Return; pause 700;
+text echo one \\; press-key Return; text two; press-key Return; pause 700;
 text ls; press-key Return; pause 700;
 text false; press-key Return; pause 700;
 text cat ap; press-key Tab; press-key Return; pause 700;
@@ -66,6 +67,8 @@ CABEMU_PRINT=1 CABBY_GUI_SCRIPT=$(printf '%s' "$SCRIPT" | tr '\n' ' ') timeout 9
 has() { grep -qF -- "$1" "$WORK/out" || fail "$2"; }
 has "card: echo hello | exit 0" "echo hello: a card that ended with 0"
 has "  hello" "echo hello: its output"
+has "  one two" "a line ending in a backslash: it went on to the next, then ran"
+grep -A2 "card: echo one" "$WORK/out" | grep -q "two | exit 0" || fail "a line ending in a backslash: the next typed in the same card, before it ran"
 grep -A1 "card: ls | exit 0" "$WORK/out" | grep -q "apple.txt" || fail "ls: its output, in its card"
 has "card: false | exit 1" "false: a card that ended with 1"
 has "card: cat apple.txt | exit 0" "Tab finished apple.txt"
