@@ -45,11 +45,12 @@ install: cabemu
 	install -m644 data/cabemu.settings $(DESTDIR)$(PREFIX)/share/cabby/settings/cabemu.settings
 ifeq ($(shell uname -s),Darwin)
 	@# (on a Mac: Cabemu.app in Applications, opened from Launchpad and the Dock)
-	$(MAKE) Cabemu.app
-	mkdir -p $(DESTDIR)$(APPLICATIONS)
-	rm -rf $(DESTDIR)$(APPLICATIONS)/Cabemu.app
-	cp -R Cabemu.app $(DESTDIR)$(APPLICATIONS)/Cabemu.app
-	@echo "Cabemu is in $(APPLICATIONS): open it from Launchpad or Spotlight (and keep it in the Dock)"
+	@# (with a Cabby that has cabby-mac-app, 1.114 or newer: else said, and left)
+	@if command -v $(CABBY_MAC_APP) > /dev/null 2>&1; then \
+		$(MAKE) Cabemu.app && mkdir -p $(DESTDIR)$(APPLICATIONS) && rm -rf $(DESTDIR)$(APPLICATIONS)/Cabemu.app && \
+		cp -R Cabemu.app $(DESTDIR)$(APPLICATIONS)/Cabemu.app && \
+		echo "Cabemu is in $(APPLICATIONS): open it from Launchpad or Spotlight (and keep it in the Dock)"; \
+	else echo "No Cabemu.app: this Cabby hasn't cabby-mac-app (it's in 1.114 and newer)"; fi
 endif
 
 uninstall:
