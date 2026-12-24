@@ -31,8 +31,10 @@ test: cabemu
 # Spotlight), made by Cabby's cabby-mac-app; make install on a Mac puts it
 # in /Applications (APPLICATIONS=~/Applications: your own alone)
 APPLICATIONS ?= /Applications
+# (beside the cabby it's built with, if that's Cabby's own folder; else installed)
+CABBY_MAC_APP ?= $(if $(wildcard $(dir $(CABBY))tools/cabby-mac-app),$(dir $(CABBY))tools/cabby-mac-app,cabby-mac-app)
 Cabemu.app: cabemu data/cabemu.svg
-	cabby-mac-app Cabemu ./cabemu data/cabemu.svg --files "To open and save your files there."
+	$(CABBY_MAC_APP) Cabemu ./cabemu data/cabemu.svg --files "To open and save your files there."
 
 install: cabemu
 	mkdir -p $(dir $(DESTDIR)$(PREFIX)/bin/cabemu)
