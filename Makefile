@@ -27,15 +27,38 @@ check:
 test: cabemu
 	tests/run.sh ./cabemu
 
+# Cabemu as a Mac app (Cabemu.app: its icon in Launchpad, the Dock and
+# Spotlight), made by Cabby's cabby-mac-app; make install on a Mac puts it
+# in /Applications (APPLICATIONS=~/Applications: your own alone)
+APPLICATIONS ?= /Applications
+# (beside the cabby it's built with, if that's Cabby's own folder; else installed)
+CABBY_MAC_APP ?= $(if $(wildcard $(dir $(CABBY))tools/cabby-mac-app),$(dir $(CABBY))tools/cabby-mac-app,cabby-mac-app)
+Cabemu.app: cabemu data/cabemu.svg
+	$(CABBY_MAC_APP) Cabemu ./cabemu data/cabemu.svg --files "To open and save your files there."
+
 install: cabemu
-	install -Dm755 cabemu $(DESTDIR)$(PREFIX)/bin/cabemu
-	install -Dm644 cabemu.desktop $(DESTDIR)$(PREFIX)/share/applications/cabemu.desktop
-	install -Dm644 data/cabemu.settings $(DESTDIR)$(PREFIX)/share/cabby/settings/cabemu.settings
+	mkdir -p $(dir $(DESTDIR)$(PREFIX)/bin/cabemu)
+	install -m755 cabemu $(DESTDIR)$(PREFIX)/bin/cabemu
+	mkdir -p $(dir $(DESTDIR)$(PREFIX)/share/applications/cabemu.desktop)
+	install -m644 cabemu.desktop $(DESTDIR)$(PREFIX)/share/applications/cabemu.desktop
+	mkdir -p $(dir $(DESTDIR)$(PREFIX)/share/cabby/settings/cabemu.settings)
+	install -m644 data/cabemu.settings $(DESTDIR)$(PREFIX)/share/cabby/settings/cabemu.settings
+ifeq ($(shell uname -s),Darwin)
+	@# (on a Mac: Cabemu.app in Applications, opened from Launchpad and the Dock)
+	@# (with a Cabby that has cabby-mac-app, 1.114 or newer: else said, and left)
+	@if command -v $(CABBY_MAC_APP) > /dev/null 2>&1; then \
+		$(MAKE) Cabemu.app && mkdir -p $(DESTDIR)$(APPLICATIONS) && rm -rf $(DESTDIR)$(APPLICATIONS)/Cabemu.app && \
+		cp -R Cabemu.app $(DESTDIR)$(APPLICATIONS)/Cabemu.app && \
+		echo "Cabemu is in $(APPLICATIONS): open it from Launchpad or Spotlight (and keep it in the Dock)"; \
+	else echo "No Cabemu.app: this Cabby hasn't cabby-mac-app (it's in 1.114 and newer)"; fi
+endif
 
 uninstall:
+	rm -rf $(DESTDIR)$(APPLICATIONS)/Cabemu.app
 	rm -f $(DESTDIR)$(PREFIX)/bin/cabemu $(DESTDIR)$(PREFIX)/share/applications/cabemu.desktop $(DESTDIR)$(PREFIX)/share/cabby/settings/cabemu.settings
 
 clean:
 	rm -f cabemu
+	rm -rf Cabemu.app
 
 .PHONY: all check test install uninstall clean
