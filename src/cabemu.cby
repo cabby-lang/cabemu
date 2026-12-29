@@ -1089,6 +1089,7 @@ object cabemu : gui.window {
 			P.W = PillW
 			P.H = 32.0
 			P.What = "chosen"
+			C.clickable P.X, P.Y, P.W, P.H   // (lit with the mouse over it)
 			Spots.add P
 		}
 		// scrolled back: the way to the end
@@ -1108,6 +1109,7 @@ object cabemu : gui.window {
 			P.W = PillW
 			P.H = 32.0
 			P.What = "end"
+			C.clickable P.X, P.Y, P.W, P.H   // (lit with the mouse over it)
 			Spots.add P
 		}
 	}
@@ -1211,6 +1213,7 @@ object cabemu : gui.window {
 				P.W = ButtonW
 				P.H = 24.0
 				P.What = Word.lower + " " + I.text
+				C.clickable P.X, P.Y, P.W, P.H   // (lit with the mouse over it)
 				Spots.add P
 				Right -= 6.0
 			}
@@ -1320,6 +1323,7 @@ object cabemu : gui.window {
 			P.W = ButtonW
 			P.H = 30.0
 			P.What = "stop"
+			C.clickable P.X, P.Y, P.W, P.H   // (lit with the mouse over it)
 			Spots.add P
 			return
 		}
