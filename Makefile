@@ -24,8 +24,11 @@ check:
 	$(CABBY) --style src/cabemu.cby
 	$(CABBY) --check tests/screen.cby
 
+# (and again as a bash older than 4.4 has it, a Mac's own 3.2: no PS0, a
+# command's start marked by a DEBUG trap)
 test: cabemu
 	tests/run.sh ./cabemu
+	CABEMU_OLD_BASH=1 tests/run.sh ./cabemu
 
 # Cabemu as a Mac app (Cabemu.app: its icon in Launchpad, the Dock and
 # Spotlight), made by Cabby's cabby-mac-app; make install on a Mac puts it
