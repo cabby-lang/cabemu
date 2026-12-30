@@ -1527,7 +1527,7 @@ object cabemu : gui.window {
 		C.set_color ACCENT
 		C.write 14.0, LineY, "›"
 		C.set_color TEXT
-		str Shown = Input.replace("\n", " ⏎ ").replace("\t", "    ")
+		str Shown = Input.replace("\n", " ⏎ ").replace "\t", "    "
 		str Before = Cursor > 0 ? Input[0 to Cursor - 1].replace("\n", " ⏎ ").replace("\t", "    ") : ""
 		double TextX = 34.0
 		double Room = W - TextX - 20.0
