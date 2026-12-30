@@ -755,10 +755,25 @@ object screen {
 		if Kind == "0" || Kind == "2" {
 			Title = Rest.copy
 		} else if Kind == "133" {
-			// A: a prompt; B: what's typed; C: the command's running; D;N: it's ended, with N
-			str Mark = Rest.length > 0 ? Rest[0 to 0] : "?"
-			str Exit = Rest.length > 2 ? Rest[2 to] : "0"
-			str Where = cursor_number.text + " " + X.text
+			// A: a prompt; B: what's typed; C: the command's running; D;N: it's
+			// ended, with N. After them, aid=WHO (whose: Cabemu's own bash says
+			// its own), and k=s (a prompt for a further line of the same)
+			list str Parts = Rest.split ";"
+			str Mark = Parts.length > 0 && Parts[0].length > 0 ? Parts[0][0 to 0] : "?"
+			str Exit = "0"
+			str Aid = "-"
+			str Asks = "-"
+			for i in 1 to Parts.length - 1 {
+				str P = Parts[i].copy
+				if P.starts_with "aid=" {
+					Aid = P[4 to]
+				} else if P.starts_with "k=" {
+					Asks = P[2 to]
+				} else if i == 1 && Mark == "D" && P.length > 0 {
+					Exit = P.copy
+				}
+			}
+			str Where = cursor_number.text + " " + X.text + " " + (Aid.length > 0 ? Aid : "-") + " " + (Asks.length > 0 ? Asks : "-")
 			if Mark == "D" {
 				Events.add "mark D " + Exit + " " + Where
 			} else {
