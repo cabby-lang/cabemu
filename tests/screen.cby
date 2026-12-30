@@ -49,6 +49,8 @@ int main {
 	S.feed "\x1b[?1049l"
 	show S, "back, as it was"
 	S.feed "\x1b]133;C\x07\x1b]133;D;2\x07\x1b]7;file://host/home/tom/My%20Music\x07\x1b]6973;branch=main\x07"
+	// (whose marks they are, and a prompt for more of the same)
+	S.feed "\x1b]133;D;0;aid=cabemu9\x07\x1b]133;A;k=s\x07"
 	S.feed "\x1b[6n\x1b[c\x1b]0;a title\x1b\\"
 	events S
 	println "title:", S.Title

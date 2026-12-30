@@ -63,10 +63,26 @@ where a command's output starts and ends, and how it ended (OSC 133, as
 kitty and WezTerm have it), the folder it's in (OSC 7), and the git
 branch. Without bash, it runs `sh`, as a plain terminal.
 
+## Sessions: a program with prompts of its own
+
+A program that marks its own prompts the same way is a session: its card
+holds what it printed first, and each line typed to it, in Cabemu's own
+line again, is a card of its own beneath, with its own time and whether
+it worked. Cabby's interactive session (`cabby`, from Cabby 1.134.0) marks
+its prompts when it's in Cabemu. Tab is a tab there, and Ctrl+D ends it.
+
+Over ssh, bash marks its commands once the server's `~/.bashrc` has
+Cabemu's line: run `ssh`, and Cabemu offers it ("Cards over ssh: copy the
+line for the server") after a few seconds; put it at the end of
+`~/.bashrc` there, and the next ssh is a session. (It goes by
+`LC_TERMINAL`, which ssh sends and most servers take.)
+
+A full-screen program (vim, top) has the whole window, as always.
+
 ## Building
 
 Cabby 1.99.0 or newer (the look, pseudo-terminals, text typed as text, the
-clipboard), with SDL 3:
+clipboard), with SDL 3; 1.134.0 for its interactive session's cards:
 
 ```
 make

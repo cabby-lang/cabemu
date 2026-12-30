@@ -86,4 +86,36 @@ has "running: false" "nothing left running"
 grep -A1 "card: printf" "$WORK/out" | grep -q "  green" || fail "a color code: the text, without the code"
 has "chosen: [7|8|9]" "dragged over seq 7 9's output: those rows chosen"
 ok "its window: commands as cards (output, exit status), Tab, a program that asks, Ctrl+C, a full-screen program, cd, colors"
+
+# ---- 3. a session: Cabby's interactive session, which marks its own
+# prompts in Cabemu; each line typed to it a card of its own, in Cabemu's
+# line; one that doesn't check, failed; a function over three lines (Tab a
+# tab); exit, and the session's question answered as any program's
+if cabby --version 2>/dev/null | grep -q "Cabby 1.1[3-9][4-9]\|Cabby 1.[2-9]"; then
+SCRIPT="pause 1500;
+text cabby; press-key Return; pause 2500; $(shot session-begun)
+text int x = 4; press-key Return; pause 1200;
+text println x * 3; press-key Return; pause 1200;
+text println nope; press-key Return; pause 1200;
+text int twice int n {; press-key Return; pause 800;
+press-key Tab; text return n * 2; press-key Return; pause 800;
+text }; press-key Return; pause 1200;
+text println twice(x); press-key Return; pause 1200; $(shot session)
+text exit; press-key Return; pause 1200;
+text n; press-key Return; pause 1500;
+text echo after; press-key Return; pause 900; $(shot session-ended)
+close"
+CABEMU_PRINT=1 CABBY_GUI_SCRIPT=$(printf '%s' "$SCRIPT" | tr '\n' ' ') timeout 90 "$EMU" >"$WORK/out" 2>&1 || fail "the session ran (exit $?)"
+has "card: cabby | exit 0" "the session: its card, ended when it did"
+has "card: › int x = 4 | exit 0" "a line typed to it: a card of its own"
+grep -A1 "card: › println x \* 3 | exit 0" "$WORK/out" | grep -q "  12" || fail "a line's output, in its card"
+has "card: › println nope | exit 1" "a line that didn't check: failed"
+has "card: › int twice int n { ⏎  return n * 2 ⏎ } | exit 0" "a function over three lines: one card"
+grep -A1 "card: › println twice(x) | exit 0" "$WORK/out" | grep -q "  8" || fail "the function, called"
+has "card: echo after | exit 0" "after the session: bash's cards again"
+has "running: false" "nothing left running"
+ok "a session: Cabby's interactive session, each line a card of its own, typed in Cabemu's line"
+else
+echo "(Cabby before 1.134.0: no marks from its session, not tried)"
+fi
 echo "all passed"

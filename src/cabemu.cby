@@ -13,6 +13,13 @@
 // after your own ~/.bashrc: a prompt that shows nothing but those marks,
 // the folder it's in (OSC 7), and the git branch.
 //
+// A program that marks its own prompts the same way (Cabby's interactive
+// session; bash over ssh, with Cabemu's line in the server's ~/.bashrc) is
+// a session: its card holds what it printed first, and each line typed to
+// it, in Cabemu's own line again, is a card of its own below, with its own
+// time. Cabemu tells its own bash's marks from the program's by their
+// aid=, which only its own have.
+//
 //     cabemu                 a terminal, in the folder it's started in
 //     cabemu -e COMMAND      ... running COMMAND, then the shell
 
@@ -32,6 +39,7 @@ const double INPUT_HIGH = 92.0
 const double HEADER_HIGH = 36.0
 const double TEXT_LEFT = 30.0     // a card's rows: where they start, across
 const double BAR_WIDE = 18.0      // the scrollbar, a map of the session
+const double INNER_IN = 26.0      // a session's lines: in from its card, as its own
 
 // one command, and where its output is (rows by their number for good)
 struct block {
@@ -42,6 +50,9 @@ struct block {
 	long Started                  // when, in milliseconds
 	long Took
 	bool Folded
+	bool Inner                    // a line typed to a session (a program's own prompt)
+	long Upto                     // a session's: its own rows end here, where its prompts begin (-1: not one)
+	long SentAt                   // an inner line's: the row it was typed on
 }
 
 // a place on the window that does something when clicked
@@ -173,7 +184,11 @@ str key_bytes const str &Key, bool AppCursor {
 
 // what's given bash after your ~/.bashrc: the marks Cabemu reads, and a
 // prompt that shows nothing else (Cabemu's own line is the prompt)
-const str BASHRC = "[ -f ~/.bashrc ] && . ~/.bashrc\n__cabemu_prompt() {\n\tlocal s=$?\n\tprintf '\\033]133;D;%s\\007' \"$s\"\n\tprintf '\\033]7;file://%s%s\\007' \"${HOSTNAME:-localhost}\" \"$PWD\"\n\tprintf '\\033]6973;branch=%s\\007' \"$(git branch --show-current 2>/dev/null)\"\n}\nPROMPT_COMMAND=__cabemu_prompt\nPS1='\\[\\033]133;A\\007\\]\\[\\033]133;B\\007\\]'\nPS0='\\033]133;C\\007'\nPS2=''\nbind 'set enable-bracketed-paste off' 2>/dev/null\nexport TERM_PROGRAM=cabemu\n"
+const str BASHRC = "[ -f ~/.bashrc ] && . ~/.bashrc\n__cabemu_prompt() {\n\tlocal s=$?\n\tprintf '\\033]133;D;%s;aid=@AID@\\007' \"$s\"\n\tprintf '\\033]7;file://%s%s\\007' \"${HOSTNAME:-localhost}\" \"$PWD\"\n\tprintf '\\033]6973;branch=%s\\007' \"$(git branch --show-current 2>/dev/null)\"\n}\nPROMPT_COMMAND=__cabemu_prompt\nPS1='\\[\\033]133;A;aid=@AID@\\007\\]\\[\\033]133;B;aid=@AID@\\007\\]'\nPS0='\\033]133;C;aid=@AID@\\007'\nPS2=''\nbind 'set enable-bracketed-paste off' 2>/dev/null\nexport TERM_PROGRAM=cabemu\nexport LC_TERMINAL=cabemu\n"
+
+// the line for a server's ~/.bashrc, so bash over ssh marks its commands
+// too (LC_TERMINAL goes over ssh, as most servers let LC_ ones)
+const str REMOTE_LINE = "[ \"$LC_TERMINAL\" = cabemu ] && PS1='\\[\\e]133;A\\a\\]'\"$PS1\"'\\[\\e]133;B\\a\\]' && PS0='\\e]133;C\\a' && PROMPT_COMMAND='printf \"\\033]133;D;%s\\007\" \"$?\"'\"${PROMPT_COMMAND:+;$PROMPT_COMMAND}\""
 
 object cabemu : gui.window {
 	gui.canvas C
@@ -182,6 +197,10 @@ object cabemu : gui.window {
 	str First                     // a command to run first (-e), or ""
 	list block Blocks
 	bool Running                  // a command running: what's typed goes to it
+	str Aid                       // what Cabemu's own bash says its marks are (aid=)
+	int Session                   // the card of a program with prompts of its own (-1: none)
+	bool InnerRunning             // a line typed to it, running: what's typed goes to it
+	bool Offered                  // the line for a server's ~/.bashrc offered (ssh, with no marks)
 	str Input
 	long Cursor                   // where in Input (a byte)
 	list str History
@@ -254,7 +273,9 @@ object cabemu : gui.window {
 		S.start Cols, Rows
 		str Dir = shell.has("XDG_RUNTIME_DIR") ? shell.get("XDG_RUNTIME_DIR") : "/tmp"
 		RcFile = Dir + "/cabemu-" + os.pid.text + ".bashrc"
-		files.write RcFile, BASHRC
+		Aid = "cabemu" + os.pid.text + "x" + (now_ms % 100000).text
+		Session = -1
+		files.write RcFile, BASHRC.replace("@AID@", Aid)
 		// (the first card: what the shell prints as it starts, if anything)
 		block Start
 		Start.Command = ""
@@ -311,7 +332,23 @@ object cabemu : gui.window {
 			} else if Parts[0] == "cleared" && Parts.length >= 2 {
 				// `clear`: the cards before this one go, and it starts again at the top
 				long Top = Parts[1].to_long
-				if Running && Blocks.length > 0 {
+				if Session >= 0 {
+					// (in a session: it, and the line running, start again at the top)
+					int Open = open_inner
+					block Sess = Blocks[Session].copy
+					Sess.From = Top
+					Sess.Upto = Top
+					list block Kept
+					Kept.add Sess
+					if Open >= 0 {
+						block Line = Blocks[Open].copy
+						Line.From = Top
+						Line.SentAt = Top - 1
+						Kept.add Line
+					}
+					Blocks = Kept
+					Session = 0
+				} else if Running && Blocks.length > 0 {
 					block Last = Blocks.take_last
 					Last.From = Top
 					Blocks.clear
@@ -324,31 +361,102 @@ object cabemu : gui.window {
 		}
 	}
 
-	// "mark C 120 0": a command's output starts on row 120; "mark D 1 140 3":
-	// it's ended, with 1, the cursor on row 140, 3 across
+	// "mark C 120 0 AID -": a command's output starts on row 120; "mark D 1
+	// 140 3 AID -": it's ended, with 1, the cursor on row 140, 3 across. AID
+	// Cabemu's own: its bash's; else a program's own prompts (a session)
 	void mark const list str &Parts {
 		str Which = Parts[1].copy
-		if Blocks.length == 0 || !Running {
+		int At = Which == "D" ? 3 : 2
+		if Parts.length < At + 2 || Blocks.length == 0 || !Running {
 			return
 		}
-		int Last = (int)Blocks.length - 1
-		if Which == "C" && Parts.length >= 4 {
-			long Row = Parts[2].to_long
-			Blocks[Last].From = Parts[3].to_int == 0 ? Row : Row + 1
-		} else if Which == "D" && Parts.length >= 5 {
-			long Row = Parts[3].to_long
-			long To = Parts[4].to_int == 0 ? Row : Row + 1
-			if Blocks[Last].From < 0 {
-				Blocks[Last].From = To
+		long Row = Parts[At].to_long
+		long Past = Parts[At + 1].to_int == 0 ? Row : Row + 1
+		str Who = Parts.length > At + 2 ? Parts[At + 2].copy : "-"
+		str Asks = Parts.length > At + 3 ? Parts[At + 3].copy : "-"
+		int Exit = Which == "D" && Parts[2].is_int ? Parts[2].to_int : 0
+		if Who != Aid {
+			inner_mark Which, Row, Past, Exit, Asks == "s"
+			return
+		}
+		int Last = Session >= 0 ? Session : (int)Blocks.length - 1
+		if Which == "C" {
+			Blocks[Last].From = Past
+		} else if Which == "D" {
+			// (a session's program ended: the line typed last ends with it)
+			int Open = open_inner
+			if Open >= 0 {
+				close_inner Open, Past, Exit
 			}
-			Blocks[Last].To = To
-			Blocks[Last].Exit = Parts[2].is_int ? Parts[2].to_int : 0
+			if Blocks[Last].From < 0 {
+				Blocks[Last].From = Past
+			}
+			Blocks[Last].To = Past
+			Blocks[Last].Exit = Exit
 			Blocks[Last].Took = now_ms - Blocks[Last].Started
 			Running = false
+			Session = -1
+			InnerRunning = false
+			Offered = false
 			if files.exists RcFile {
 				files.delete RcFile   // (bash has read it)
 			}
 		}
+	}
+
+	// the program running marking its own prompts (OSC 133 without
+	// Cabemu's aid): a prompt (A) makes it a session, and the input line's
+	// Cabemu's again; a line typed to it runs (C) and ends (D) as a card of
+	// its own. A prompt for more of the same (k=s) keeps that card open.
+	void inner_mark const str &Which, long Row, long Past, int Exit, bool More {
+		int Open = open_inner
+		if Which == "A" {
+			if Session < 0 {
+				Session = (int)Blocks.length - 1
+				Blocks[Session].Upto = Row
+				if Blocks[Session].From < 0 {
+					Blocks[Session].From = Row
+				}
+			}
+			if Open >= 0 && !More {
+				// (one that said nothing of itself running: what it printed is its)
+				close_inner Open, Row, 0
+			}
+			InnerRunning = false
+		} else if Which == "C" {
+			if Open >= 0 && Blocks[Open].From < 0 {
+				Blocks[Open].From = Past
+			}
+		} else if Which == "D" {
+			if Open >= 0 {
+				close_inner Open, Past, Exit
+				InnerRunning = false
+			}
+		}
+	}
+
+	// the line typed to a session that's still going (-1: none)
+	int open_inner {
+		int Last = (int)Blocks.length - 1
+		if Session < 0 || Last <= Session || !Blocks[Last].Inner || Blocks[Last].To >= 0 {
+			return -1
+		}
+		return Last
+	}
+
+	void close_inner int I, long To, int Exit {
+		if Blocks[I].From < 0 {
+			long After = Blocks[I].SentAt + 1
+			Blocks[I].From = After < To ? After : To
+		}
+		Blocks[I].To = To < Blocks[I].From ? Blocks[I].From : To
+		Blocks[I].Exit = Exit
+		Blocks[I].Took = now_ms - Blocks[I].Started
+	}
+
+	// what's typed goes to the program running (not to Cabemu's line)
+	bool to_program {
+		return Running && (Session < 0 || InnerRunning)
 	}
 
 	void ended {
@@ -365,6 +473,7 @@ object cabemu : gui.window {
 		B.Command = Command.trim
 		B.From = -1
 		B.To = -1
+		B.Upto = -1
 		B.Started = now_ms
 		Blocks.add B
 		Running = true
@@ -376,6 +485,33 @@ object cabemu : gui.window {
 		Hint = ""
 		Scroll = 0.0
 		Shell.write Command.replace("\n", "\r") + "\r"
+	}
+
+	// a line typed to a session: a card of its own, and the program given it
+	// (more of the same, when it asked for more: the same card's)
+	void run_inner const str &Line {
+		int Open = open_inner
+		if Open >= 0 && Blocks[Open].From < 0 {
+			Blocks[Open].Command += "\n" + Line
+		} else {
+			block B
+			B.Command = Line.copy
+			B.Inner = true
+			B.From = -1
+			B.To = -1
+			B.Upto = -1
+			B.Started = now_ms
+			B.SentAt = S.cursor_number
+			Blocks.add B
+		}
+		InnerRunning = true
+		if Line.trim.length > 0 && (History.length == 0 || History[History.length - 1] != Line) {
+			History.add Line.copy
+		}
+		Looking = -1
+		Hint = ""
+		Scroll = 0.0
+		Shell.write Line.replace("\n", "\r") + "\r"
 	}
 
 	void read_history {
@@ -396,7 +532,7 @@ object cabemu : gui.window {
 
 	void typed {
 		str Text = typed_text
-		if Running {
+		if to_program {
 			Shell.write Text
 			return
 		}
@@ -438,7 +574,7 @@ object cabemu : gui.window {
 			C.redraw
 			return
 		}
-		if Running {
+		if to_program {
 			str Bytes = key_bytes K, S.AppCursor
 			if Bytes.length > 0 {
 				Shell.write Bytes
@@ -466,6 +602,22 @@ object cabemu : gui.window {
 
 	// the line being typed: moving in it, and changing it
 	void edit const str &K {
+		if Session >= 0 && (K == "enter" || K == "tab" || K == "ctrl+d" || K == "ctrl+l") {
+			// (a session's own: a line, a tab, the end of what's given it)
+			if K == "enter" {
+				str Line = Input.copy
+				Input = ""
+				Cursor = 0
+				run_inner Line
+			} else if K == "tab" {
+				insert "\t"
+			} else if K == "ctrl+d" && Input.length == 0 {
+				Shell.write "\x04"
+			} else if K == "ctrl+l" {
+				Scroll = 0.0
+			}
+			return
+		}
 		if K == "enter" && goes_on(Input) {
 			// (a line ending in a backslash goes on to the next, as in bash:
 			// the command's run once it's all there)
@@ -641,7 +793,7 @@ object cabemu : gui.window {
 		if Text.length == 0 {
 			return
 		}
-		if Running {
+		if to_program {
 			Shell.write S.Bracketed ? "\x1b[200~" + Text + "\x1b[201~" : Text
 			return
 		}
@@ -824,6 +976,11 @@ object cabemu : gui.window {
 			Scroll = 0.0
 		} else if Parts[0] == "stop" {
 			Shell.write "\x03"
+		} else if Parts[0] == "line" {
+			// the line for the server's ~/.bashrc: on the clipboard
+			gui.set_clipboard REMOTE_LINE
+			Offered = true
+			Hint = "Copied: put it at the end of ~/.bashrc on the server, then ssh again"
 		}
 		C.redraw
 	}
@@ -861,6 +1018,10 @@ object cabemu : gui.window {
 				End = B.From
 			}
 		}
+		// (a session's own: what it printed before its first prompt)
+		if B.Upto >= 0 && End > B.Upto {
+			End = B.Upto
+		}
 		while End > B.From {
 			long At = S.index_of_number End - 1
 			if At >= 0 && S.text_of(At).length > 0 {
@@ -869,7 +1030,7 @@ object cabemu : gui.window {
 			End--
 		}
 		// (the cursor's row, running, even if blank: where what's typed goes)
-		if B.To < 0 && I == (int)Blocks.length - 1 && S.cursor_number >= B.From {
+		if B.Upto < 0 && B.To < 0 && I == (int)Blocks.length - 1 && S.cursor_number >= B.From {
 			long Cur = S.cursor_number + 1
 			if S.X > 0 && Cur > End {
 				End = Cur
@@ -884,7 +1045,7 @@ object cabemu : gui.window {
 	list long rows_below int I {
 		list long Out
 		block B = Blocks[I].copy
-		if B.To >= 0 || B.From < 0 || I != (int)Blocks.length - 1 || S.Alt {
+		if B.To >= 0 || B.From < 0 || I != (int)Blocks.length - 1 || S.Alt || B.Upto >= 0 {
 			return Out
 		}
 		long After = rows_end I
@@ -900,7 +1061,7 @@ object cabemu : gui.window {
 
 	double height_of int I {
 		long From = Blocks[I].From
-		if Blocks[I].Command.length == 0 && (From < 0 || rows_end(I) <= From) {
+		if Blocks[I].Command.length == 0 && !Blocks[I].Inner && (From < 0 || rows_end(I) <= From) {
 			return 0.0   // (the shell's start, with nothing printed: no card)
 		}
 		double H = HEADER_HIGH
@@ -1038,8 +1199,9 @@ object cabemu : gui.window {
 			double CardTop = At - H
 			Marks.add Total - (Bottom + Scroll - CardTop)
 			Failed.add Blocks[I].To >= 0 && Blocks[I].Exit != 0
+			double In = Blocks[I].Inner ? INNER_IN : 0.0
 			if CardTop < Bottom && At > Top {
-				draw_card I, 0.0, CardTop, CardW, H
+				draw_card I, In, CardTop, CardW - In, H
 				if CardTop < Top && At > Top + HEADER_HIGH {
 					Sticky = I
 					StickyBottom = At
@@ -1049,7 +1211,8 @@ object cabemu : gui.window {
 		}
 		if Sticky >= 0 {
 			double HeaderY = StickyBottom - HEADER_HIGH < Top ? StickyBottom - HEADER_HIGH : Top
-			draw_header Sticky, 0.0, HeaderY, CardW
+			double In = Blocks[Sticky].Inner ? INNER_IN : 0.0
+			draw_header Sticky, In, HeaderY, CardW - In
 			C.set_color BORDER
 			C.fill_rectangle 12.0, HeaderY + HEADER_HIGH - 1.0, CardW - 24.0, 1.0
 		}
@@ -1124,6 +1287,11 @@ object cabemu : gui.window {
 			Edge = has_focus ? DANGER.copy : "@danger/45"
 		}
 		look.card_edged C, X, Y, W, H, Edge
+		if B.Inner {
+			// (a session's line: a rule down from its card, beside it)
+			C.set_color "@accent/35"
+			C.fill_rectangle X - INNER_IN / 2.0 - 1.0, Y - look.gap, 2.0, H + look.gap
+		}
 		draw_header I, X, Y, W
 		if B.Folded || B.From < 0 {
 			return
@@ -1184,7 +1352,7 @@ object cabemu : gui.window {
 		C.fill_round_rectangle X + 1.0, Y + 1.0, W - 2.0, HEADER_HIGH - 1.0, look.card_radius
 		C.set_color Live ? "@accent/8" : "@field"
 		C.fill_round_rectangle X + 1.0, Y + 1.0, W - 2.0, HEADER_HIGH - 1.0, look.card_radius
-		str Chip = Live ? "running · " + how_long(now_ms - B.Started) : (Bad ? "exit " + B.Exit.text + " · " + how_long(B.Took) : "✓ " + how_long(B.Took))
+		str Chip = Live ? (I == Session ? "open · " : "running · ") + how_long(now_ms - B.Started) : (Bad ? "exit " + B.Exit.text + " · " + how_long(B.Took) : "✓ " + how_long(B.Took))
 		str ChipFill = Live ? "@warm/16" : (Bad ? "@danger/16" : "@good/14")
 		str ChipInk = Live ? WARM.copy : (Bad ? DANGER.copy : GOOD.copy)
 		C.set_font "Sans Bold 11"
@@ -1220,9 +1388,9 @@ object cabemu : gui.window {
 		}
 		C.set_font Font
 		C.set_color FAINT
-		C.write X + 12.0, Y + 9.0, "$"
+		C.write X + 12.0, Y + 9.0, B.Inner ? "›" : "$"
 		C.set_color TEXT
-		str Command = B.Command.length > 0 ? B.Command.replace("\n", " ⏎ ") : "bash"
+		str Command = B.Command.length > 0 ? B.Command.replace("\n", " ⏎ ").replace("\t", "  ") : (B.Inner ? "(Enter)" : "bash")
 		C.write X + TEXT_LEFT, Y + 9.0, look.fitted(C, Command, Right - X - TEXT_LEFT - 8.0)
 	}
 
@@ -1286,24 +1454,52 @@ object cabemu : gui.window {
 		if Branch.length > 0 {
 			Chips.add Branch.copy
 		}
+		bool Busy = to_program
+		if Session >= 0 {
+			// (in a session: what it's in, for what's typed)
+			Chips.clear
+			str In = Blocks[Session].Command.length > 0 ? Blocks[Session].Command.copy : "the program"
+			Chips.add "in " + In
+		}
 		for Chip in Chips {
-			double ChipW2 = C.text_width(Chip) + 16.0
-			C.set_color Running ? CARD.copy : BORDER.copy
+			double ChipW2 = C.text_width(look.fitted(C, Chip, 300.0)) + 16.0
+			C.set_color Busy ? CARD.copy : BORDER.copy
 			C.fill_round_rectangle ChipX, Y + 16.0, ChipW2, 20.0, 6.0
-			C.set_color Running ? FAINT.copy : SUBTEXT.copy
-			C.write ChipX + 8.0, Y + 19.0, Chip
+			C.set_color Busy ? FAINT.copy : SUBTEXT.copy
+			C.write ChipX + 8.0, Y + 19.0, look.fitted(C, Chip, 300.0)
 			ChipX += ChipW2 + 6.0
 		}
 		C.set_color SUBTEXT
-		str Help = Hint.length > 0 ? Hint.copy : (Running ? "" : "Enter runs · Shift+Enter a new line · Up for what you ran")
+		str Help = Hint.length > 0 ? Hint.copy : (Busy ? "" : (Session >= 0 ? "Enter sends it · Tab a tab · Ctrl+D ends it" : "Enter runs · Shift+Enter a new line · Up for what you ran"))
+		// ssh, and no cards from it: the line that makes them, offered
+		int Last = (int)Blocks.length - 1
+		if Busy && Session < 0 && !Offered && Hint.length == 0 && Last >= 0 && Blocks[Last].Command.starts_with("ssh ") && now_ms - Blocks[Last].Started > 4000 {
+			C.set_font "Sans Bold 11"
+			str Words = "Cards over ssh: copy the line for the server"
+			double PillW = C.text_width(Words) + 20.0
+			double PillX = W - 14.0 - PillW
+			C.set_color "@accent/20"
+			C.fill_round_rectangle PillX, Y + 13.0, PillW, 26.0, 13.0
+			C.set_color ACCENT
+			C.write PillX + 10.0, Y + 19.0, Words
+			spot P
+			P.X = PillX
+			P.Y = Y + 13.0
+			P.W = PillW
+			P.H = 26.0
+			P.What = "line"
+			C.clickable P.X, P.Y, P.W, P.H   // (lit with the mouse over it)
+			Spots.add P
+			C.set_font "Sans 11"
+			Help = ""
+		}
 		C.write W - 14.0 - C.text_width(look.fitted(C, Help, W - ChipX - 40.0)), Y + 19.0, look.fitted(C, Help, W - ChipX - 40.0)
 		double LineY = Y + 50.0
-		if Running {
+		if Busy {
 			look.icon C, "sun", 14.0, LineY + 1.0, 16.0, WARM
 			C.set_font "Sans 14"
 			C.set_color FAINT
-			int Last = (int)Blocks.length - 1
-			str What = Last >= 0 && Blocks[Last].Command.length > 0 ? Blocks[Last].Command.copy : "bash"
+			str What = Last >= 0 && Blocks[Last].Command.length > 0 ? Blocks[Last].Command.replace("\n", " ⏎ ").replace("\t", " ") : "bash"
 			str Said = What + " is running: what you type goes to it"
 			C.write 40.0, LineY, look.fitted(C, Said, W - 170.0)
 			// Stop (Ctrl+C)
@@ -1331,8 +1527,8 @@ object cabemu : gui.window {
 		C.set_color ACCENT
 		C.write 14.0, LineY, "›"
 		C.set_color TEXT
-		str Shown = Input.replace "\n", " ⏎ "
-		str Before = Cursor > 0 ? Input[0 to Cursor - 1].replace("\n", " ⏎ ") : ""
+		str Shown = Input.replace("\n", " ⏎ ").replace "\t", "    "
+		str Before = Cursor > 0 ? Input[0 to Cursor - 1].replace("\n", " ⏎ ").replace("\t", "    ") : ""
 		double TextX = 34.0
 		double Room = W - TextX - 20.0
 		// (a long line: its end shown, where the cursor is)
@@ -1348,11 +1544,13 @@ object cabemu : gui.window {
 	void report {
 		for i in Blocks.length {
 			block B = Blocks[i].copy
-			if B.Command.length == 0 && (B.From < 0 || rows_end((int)i) <= B.From) {
+			if B.Command.length == 0 && !B.Inner && (B.From < 0 || rows_end((int)i) <= B.From) {
 				continue
 			}
 			str How = B.To < 0 ? "running" : "exit " + B.Exit.text
-			println "card:", B.Command.length > 0 ? B.Command : "(start)", "|", How
+			// (a session's lines: › before each)
+			str What = B.Inner ? "› " + B.Command.replace("\n", " ⏎ ").replace("\t", " ") : (B.Command.length > 0 ? B.Command.copy : "(start)")
+			println "card:", What, "|", How
 			if shell.has("CABEMU_ROWS") && shell.get("CABEMU_ROWS").length > 0 {
 				println "  rows", B.From, "to", B.To, "kept from", S.Dropped, "to", S.Dropped + S.Lines.length
 			}

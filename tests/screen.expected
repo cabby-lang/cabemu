@@ -56,10 +56,12 @@ cursor 0 4
 ||
 |row4|
 cursor 0 0
-event: mark C 1 0
-event: mark D 2 1 0
+event: mark C 1 0 - -
+event: mark D 2 1 0 - -
 event: cwd /home/tom/My Music
 event: branch main
+event: mark D 0 1 0 cabemu9 -
+event: mark A 1 0 - s
 answer: ESC[1;1R
 answer: ESC[?62;22c
 title: a title
