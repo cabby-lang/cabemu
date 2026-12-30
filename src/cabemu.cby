@@ -182,9 +182,11 @@ str key_bytes const str &Key, bool AppCursor {
 	return ""
 }
 
-// what's given bash after your ~/.bashrc: the marks Cabemu reads, and a
+// what's given bash after your ~/.bashrc: the marks Cabemu reads (a bash
+// older than 4.4, a Mac's own 3.2, has no PS0: its command's start marked
+// by a DEBUG trap, once, before the command runs), and a
 // prompt that shows nothing else (Cabemu's own line is the prompt)
-const str BASHRC = "[ -f ~/.bashrc ] && . ~/.bashrc\n__cabemu_prompt() {\n\tlocal s=$?\n\tprintf '\\033]133;D;%s;aid=@AID@\\007' \"$s\"\n\tprintf '\\033]7;file://%s%s\\007' \"${HOSTNAME:-localhost}\" \"$PWD\"\n\tprintf '\\033]6973;branch=%s\\007' \"$(git branch --show-current 2>/dev/null)\"\n}\nPROMPT_COMMAND=__cabemu_prompt\nPS1='\\[\\033]133;A;aid=@AID@\\007\\]\\[\\033]133;B;aid=@AID@\\007\\]'\nPS0='\\033]133;C;aid=@AID@\\007'\nPS2=''\nbind 'set enable-bracketed-paste off' 2>/dev/null\nexport TERM_PROGRAM=cabemu\nexport LC_TERMINAL=cabemu\n"
+const str BASHRC = "[ -f ~/.bashrc ] && . ~/.bashrc\n__cabemu_prompt() {\n\tlocal s=$?\n\tprintf '\\033]133;D;%s;aid=@AID@\\007' \"$s\"\n\tprintf '\\033]7;file://%s%s\\007' \"${HOSTNAME:-localhost}\" \"$PWD\"\n\tprintf '\\033]6973;branch=%s\\007' \"$(git branch --show-current 2>/dev/null)\"\n\t__cabemu_ran=\n}\nPROMPT_COMMAND=__cabemu_prompt\nPS1='\\[\\033]133;A;aid=@AID@\\007\\]\\[\\033]133;B;aid=@AID@\\007\\]'\nPS0='\\033]133;C;aid=@AID@\\007'\nPS2=''\nif [ \"${BASH_VERSINFO[0]}${BASH_VERSINFO[1]}\" -lt 44 ] || [ -n \"$CABEMU_OLD_BASH\" ]; then\n\tunset PS0\n\t__cabemu_ran=1\n\t__cabemu_c() {\n\t\t[ -n \"$__cabemu_ran\" ] && return\n\t\t[ \"$BASH_COMMAND\" = __cabemu_prompt ] && return\n\t\t__cabemu_ran=1\n\t\tprintf '\\033]133;C;aid=@AID@\\007'\n\t}\n\ttrap __cabemu_c DEBUG\nfi\nbind 'set enable-bracketed-paste off' 2>/dev/null\nexport TERM_PROGRAM=cabemu\nexport LC_TERMINAL=cabemu\n"
 
 // the line for a server's ~/.bashrc, so bash over ssh marks its commands
 // too (LC_TERMINAL goes over ssh, as most servers let LC_ ones)
