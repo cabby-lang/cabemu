@@ -806,7 +806,7 @@ object cabemu : gui.window {
 	// a card's output, as text
 	str output_of int I {
 		str Out
-		long From = Blocks[I].From
+		long From = rows_from I
 		long To = rows_end I
 		for r in From to To - 1 {
 			long At = S.index_of_number((long)r)
@@ -1008,8 +1008,22 @@ object cabemu : gui.window {
 
 	// a card's rows: past its last (the cursor's row, while it runs),
 	// blank rows at its end left out
+	// a card's first row (-1: none yet). A line typed to a session that's
+	// running, with its output's start not marked (a server's shell that
+	// marks its prompts only): what came after the line typed, as it
+	// comes, as close_inner takes it once it's done. Kept back till the
+	// next prompt, it looked frozen.
+	long rows_from int I const {
+		block B = Blocks[I].copy
+		if B.From < 0 && B.Inner && B.To < 0 && B.SentAt >= 0 {
+			return B.SentAt + 1
+		}
+		return B.From
+	}
+
 	long rows_end int I {
 		block B = Blocks[I].copy
+		B.From = rows_from I
 		if B.From < 0 {
 			return B.From
 		}
@@ -1047,6 +1061,7 @@ object cabemu : gui.window {
 	list long rows_below int I {
 		list long Out
 		block B = Blocks[I].copy
+		B.From = rows_from I
 		if B.To >= 0 || B.From < 0 || I != (int)Blocks.length - 1 || S.Alt || B.Upto >= 0 {
 			return Out
 		}
@@ -1062,7 +1077,7 @@ object cabemu : gui.window {
 	}
 
 	double height_of int I {
-		long From = Blocks[I].From
+		long From = rows_from I
 		if Blocks[I].Command.length == 0 && !Blocks[I].Inner && (From < 0 || rows_end(I) <= From) {
 			return 0.0   // (the shell's start, with nothing printed: no card)
 		}
@@ -1295,6 +1310,7 @@ object cabemu : gui.window {
 			C.fill_rectangle X - INNER_IN / 2.0 - 1.0, Y - look.gap, 2.0, H + look.gap
 		}
 		draw_header I, X, Y, W
+		B.From = rows_from I
 		if B.Folded || B.From < 0 {
 			return
 		}
@@ -1546,6 +1562,7 @@ object cabemu : gui.window {
 	void report {
 		for i in Blocks.length {
 			block B = Blocks[i].copy
+			B.From = rows_from((int)i)
 			if B.Command.length == 0 && !B.Inner && (B.From < 0 || rows_end((int)i) <= B.From) {
 				continue
 			}

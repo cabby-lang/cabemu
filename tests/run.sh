@@ -118,4 +118,21 @@ ok "a session: Cabby's interactive session, each line a card of its own, typed i
 else
 echo "(Cabby before 1.134.0: no marks from its session, not tried)"
 fi
+
+# ---- 4. a server's shell that marks only its prompts (over ssh, a Mac's,
+# say): a line typed to it shows its output as it comes, while it's still
+# running, not kept back till the next prompt (it looked frozen)
+cat > "$WORK/prompts-only.sh" <<'EOB'
+#!/bin/bash
+exec env -i TERM=xterm-256color PS1='server% ' PROMPT_COMMAND='printf "\033]133;A;aid=server\007"' bash --norc --noprofile -i
+EOB
+chmod +x "$WORK/prompts-only.sh"
+SCRIPT="pause 1500;
+text $WORK/prompts-only.sh; press-key Return; pause 1500;
+text yes tick | head -n 3 && sleep 30; press-key Return; pause 2000; $(shot prompts-only)
+close"
+CABEMU_PRINT=1 CABBY_GUI_SCRIPT=$(printf '%s' "$SCRIPT" | tr '\n' ' ') timeout 90 "$EMU" >"$WORK/out" 2>&1 || fail "the server's shell ran (exit $?)"
+grep -A3 "card: › yes tick | head -n 3 && sleep 30 | running" "$WORK/out" | grep -c "  tick" | grep -q 3 \
+	|| fail "a line typed to a shell marking only its prompts: its output as it comes, still running"
+ok "a server's shell that marks only its prompts: a line's output shown as it comes"
 echo "all passed"
