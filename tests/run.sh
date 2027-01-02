@@ -40,6 +40,13 @@ echo "an apple" >"$HOME/fruit/apple.txt"
 echo "a banana" >"$HOME/fruit/banana.txt"
 printf 'echo from history\n' >"$HOME/.bash_history"
 shot() { [ -n "$SHOTS" ] && echo "shot $SHOTS/$1.png;" || true; }
+# (less: a full-screen program, where it's installed; a small Arch has none,
+# and its q would be typed into the next command)
+HAS_LESS=
+command -v less >/dev/null && HAS_LESS=1
+[ -n "$HAS_LESS" ] || echo "(no less: a full-screen program in the window not tried)"
+LESS_STEP=
+[ -n "$HAS_LESS" ] && LESS_STEP="text seq 1 50 | less; press-key Return; pause 900; $(shot full-screen) text q; pause 700;"
 # (pause: real time, for bash to answer; Tab after "cat ap" finishes apple.txt)
 SCRIPT="pause 1500;
 text cd ~/fruit; press-key Return; pause 700;
@@ -54,8 +61,7 @@ text echo hi \$N; press-key Return; pause 700;
 text sleep 30; press-key Return; pause 700; press-key Ctrl+c; pause 700;
 text seq 1 300; press-key Return; pause 900; $(shot cards)
 wheel 1 400 300 8; pause 200; $(shot scrolled-back)
-text seq 1 50 | less; press-key Return; pause 900; $(shot full-screen)
-text q; pause 700;
+$LESS_STEP
 text printf '\\033[32mgreen\\033[0m\\n'; press-key Return; pause 700;
 press-key Up; press-key Up; pause 100; $(shot history)
 press-key Ctrl+c; text echo last; press-key Return; pause 700; $(shot last)
@@ -78,7 +84,7 @@ has "  Name: Tom" "read: what was typed went to it"
 has "  hi Tom" "the answer kept by the shell"
 has "card: sleep 30 | exit 130" "Ctrl+C stopped sleep 30 (130)"
 has "  300" "seq 1 300: all of it"
-has "card: seq 1 50 | less | exit 0" "less: a full-screen program, ended"
+[ -z "$HAS_LESS" ] || has "card: seq 1 50 | less | exit 0" "less: a full-screen program, ended"
 has "card: echo last | exit 0" "after less: the cards go on"
 has "folder: $HOME/fruit" "cd: the folder it's in, as bash said (OSC 7)"
 has "running: false" "nothing left running"
